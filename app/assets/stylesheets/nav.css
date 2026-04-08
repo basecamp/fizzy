@@ -3,7 +3,7 @@
   /* ------------------------------------------------------------------------ */
 
   .nav__trigger {
-    --input-background: var(--color-canvas);
+    --input-background: transparent;
     --input-border-color: transparent;
     --input-padding: 0.3em 2em 0.3em 0.75em;
 
@@ -17,14 +17,10 @@
 
     @media (any-hover: hover) {
       &:hover {
-        filter: brightness(0.9);
+        --input-background: var(--color-ink-lighter);
 
         span {
           background: var(--color-ink-lighter);
-        }
-
-        @media (prefers-color-scheme: dark) {
-          --input-background: var(--color-ink-lighter);
         }
       }
     }
@@ -73,16 +69,20 @@
                 0 0.2em 0.2em oklch(var(--lch-blue-medium) / 5%),
                 0 0.4em 0.4em oklch(var(--lch-blue-medium) / 5%),
                 0 0.8em 0.8em oklch(var(--lch-blue-medium) / 5%);
-    grid-template-rows: auto 1fr auto;
     gap: var(--nav-section-gap);
-    max-block-size: calc(100vh - var(--block-space) - var(--footer-height));
+    grid-template-rows: auto 1fr auto;
+    inset: 0 0 auto 0;
+    margin-inline: auto;
+    max-block-size: calc(100dvh - var(--block-space) - var(--footer-height));
     overflow: hidden;
     padding-block-end: 0;
     scrollbar-gutter: stable both-edges;
+    transform-origin: top center;
+    translate: 0;
     z-index: var(--z-nav);
 
     @media (max-height: 668px) {
-      max-block-size: calc(100vh - var(--block-space));
+      max-block-size: calc(100dvh - var(--block-space));
     }
   }
 
@@ -178,6 +178,7 @@
       aspect-ratio: 5/3;
       background-color: var(--color-ink-lightest);
       border-radius: 0.5em;
+      container-type: inline-size;
       flex-basis: calc((100% - var(--gap) * 2) / 3);
       flex-direction: column;
       font-size: var(--text-small);
@@ -212,8 +213,18 @@
 
       @media (max-width: 639px) {
         font-size: var(--text-x-small);
+        font-size: clamp(var(--text-xx-small), 3.15cqi, var(--text-small));
         font-weight: 500;
       }
+    }
+  }
+
+  .nav__blank-slate {
+    font-size: var(--text-small);
+    margin: 2rem auto;
+
+    .nav:has(.popup__item:not([hidden])) & {
+      display: none;
     }
   }
 

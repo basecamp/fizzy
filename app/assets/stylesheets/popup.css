@@ -10,25 +10,30 @@
 
     inset: 0 auto auto 50%;
     max-block-size: 70dvh;
-    max-inline-size: min(55ch, calc(100vw - (var(--panel-padding) * 2)));
-    min-inline-size: min(25ch, calc(100vw - (var(--panel-padding) * 2)));
+    max-inline-size: min(55ch, calc(100vw - (var(--panel-padding))));
+    min-inline-size: min(25ch, calc(100vw - (var(--panel-padding))));
     overflow: auto;
     position: absolute;
-    transform: translateX(-50%);
+    translate: -50%;
     z-index: var(--z-popup);
 
     &[open] {
       display: var(--popup-display);
     }
 
+    /* The .pop-up--align-<drection> classes are used for initial alignment.
+     * The orient JS helper layers on the .orient-<direction> to avoid running
+     * off the edge of the screen and will override .popup--align */
+    &:where(.popup--align-left),
     &.orient-left {
       inset-inline: auto 0;
-      transform: translateX(0);
+      translate: var(--orient-offset, 0px);
     }
 
+    &:where(.popup--align-right),
     &.orient-right {
       inset-inline: 0 auto;
-      transform: translateX(0);
+      translate: var(--orient-offset, 0px);
     }
 
     form {
@@ -36,9 +41,22 @@
     }
   }
 
+  .popup__footer {
+    border-block-start: 1px solid var(--color-ink-lightest);
+    color: var(--card-color);
+    margin-block-start: var(--popup-item-padding-inline);
+    padding: var(--popup-item-padding-inline) var(--popup-item-padding-inline) 0;
+    text-align: center;
+    text-transform: initial;
+  }
+
   .popup__title {
     font-weight: 800;
     white-space: nowrap;
+
+    &[tabindex="-1"]:focus-visible {
+      outline: unset;
+    }
   }
 
   /* Hide lists when all the items within are hidden */
@@ -114,6 +132,10 @@
       }
     }
 
+    &:has(.popup__btn[disabled]) {
+      pointer-events: none;
+    }
+
     .checked {
       display: none;
     }
@@ -146,6 +168,10 @@
     max-inline-size: 100%;
     padding: var(--inline-space-half) var(--popup-item-padding-inline);
     text-align: start;
+
+    &:focus-visible {
+      z-index: 1;
+    }
   }
 
   .popup__icon {
@@ -173,8 +199,8 @@
 
   .popup--animated {
     opacity: 0;
-    transform: scale(0.2) translateX(-50%);
-    transform-origin: top left;
+    transform: scale(0.2);
+    transform-origin: top left; /* Works as `top center` because popups have `translate: -50%` */
     transition: var(--dialog-duration) allow-discrete;
     transition-property: display, opacity, overlay, transform;
 
@@ -188,7 +214,7 @@
 
     &[open] {
       opacity: 1;
-      transform: scale(1) translateX(-50%);
+      transform: scale(1);
 
       &::backdrop {
         opacity: 0.5;
@@ -198,7 +224,7 @@
     @starting-style {
       &[open] {
         opacity: 0;
-        transform: scale(0.2) translateX(-50%);
+        transform: scale(0.2);
       }
 
       &[open]::backdrop {
