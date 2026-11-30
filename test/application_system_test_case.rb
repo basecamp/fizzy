@@ -4,11 +4,12 @@ require "capybara/selenium/driver"
 # Chrome 158 rejects Storage.clearDataForOrigin with the "*" origin, which Capybara 3.40's
 # ChromeDriver#reset! sends after every system test, so each one errors in teardown with
 # "invalid argument: * is not a valid URL" (teamcapybara/capybara#2865). Until a Capybara
-# release fixes it, clear every cookie, and the local storage of the page being reset,
-# instead. Remove this once Capybara is past 3.40.0 with the fix.
+# release fixes it, clear every cookie, and the local storage of each origin the tab visited
+# (a test can end on another origin, such as an OAuth callback), instead. Remove this once
+# Capybara is past 3.40.0 with the fix.
 module ChromeResetWithoutWildcardOrigin
   def reset!
-    @origin_before_reset = origin_of_current_page if @browser
+    @origins_before_reset = visited_origins if @browser
     super
   end
 
@@ -16,18 +17,27 @@ module ChromeResetWithoutWildcardOrigin
     def execute_cdp(cmd, params = {})
       if cmd == "Storage.clearDataForOrigin" && params[:origin] == "*"
         super("Network.clearBrowserCookies")
-        if @origin_before_reset && params[:storageTypes].to_s.include?("local_storage")
-          super(cmd, origin: @origin_before_reset, storageTypes: "local_storage")
+        if params[:storageTypes].to_s.include?("local_storage")
+          Array(@origins_before_reset).each do |origin|
+            super(cmd, origin: origin, storageTypes: "local_storage")
+          end
         end
       else
         super
       end
     end
 
-    def origin_of_current_page
-      uri = URI.parse(current_url.to_s)
+    def visited_origins
+      urls = execute_cdp("Page.getNavigationHistory").fetch("entries", []).map { |entry| entry["url"] }
+      urls.filter_map { |url| origin_of(url) }.uniq
+    rescue Selenium::WebDriver::Error::WebDriverError
+      Array(origin_of(current_url))
+    end
+
+    def origin_of(url)
+      uri = URI.parse(url.to_s)
       uri.origin if uri.is_a?(URI::HTTP)
-    rescue URI::InvalidURIError, Selenium::WebDriver::Error::WebDriverError
+    rescue URI::InvalidURIError
       nil
     end
 end
