@@ -1,4 +1,37 @@
 require "test_helper"
+require "capybara/selenium/driver"
+
+# Chrome 158 rejects Storage.clearDataForOrigin with the "*" origin, which Capybara 3.40's
+# ChromeDriver#reset! sends after every system test, so each one errors in teardown with
+# "invalid argument: * is not a valid URL" (teamcapybara/capybara#2865). Until a Capybara
+# release fixes it, clear every cookie, and the local storage of the page being reset,
+# instead. Remove this once Capybara is past 3.40.0 with the fix.
+module ChromeResetWithoutWildcardOrigin
+  def reset!
+    @origin_before_reset = origin_of_current_page if @browser
+    super
+  end
+
+  private
+    def execute_cdp(cmd, params = {})
+      if cmd == "Storage.clearDataForOrigin" && params[:origin] == "*"
+        super("Network.clearBrowserCookies")
+        if @origin_before_reset && params[:storageTypes].to_s.include?("local_storage")
+          super(cmd, origin: @origin_before_reset, storageTypes: "local_storage")
+        end
+      else
+        super
+      end
+    end
+
+    def origin_of_current_page
+      uri = URI.parse(current_url.to_s)
+      uri.origin if uri.is_a?(URI::HTTP)
+    rescue URI::InvalidURIError, Selenium::WebDriver::Error::WebDriverError
+      nil
+    end
+end
+Capybara::Selenium::Driver::ChromeDriver.prepend(ChromeResetWithoutWildcardOrigin)
 
 class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   include TrustedTypesViolationsTestHelper
