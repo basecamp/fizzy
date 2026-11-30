@@ -5,7 +5,7 @@
 module ActionTextContentUnrecognizedAttachments
   private
     def attachment_for_node(node, with_full_attributes: true)
-      attachment = ActionText::Attachment.from_node(node)
+      attachment = super(node, with_full_attributes: false)
       with_full_attributes ? attachment.with_full_attributes || attachment : attachment
     end
 end
