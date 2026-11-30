@@ -1,32 +1,17 @@
 # Automatically use UUID type for all binary(16) columns and generate defaults
 
 module UuidPrimaryKeyDefault
-  # Rails builds the schema context's attribute set (applying pending attribute
-  # modifications) inside `load_schema`, before the model's own `load_schema!`
-  # hook runs, so the default has to be registered as the context is built.
-  def build_schema_context
-    define_uuid_primary_key_pending_default
-    super
+  # Rails applies attribute declarations here each time it builds a model's
+  # default attributes from its mapped table, so the default follows the
+  # table the model maps when it loads, not when it was first inspected.
+  def apply_pending_attribute_modifications(attributes)
+    super.tap do
+      key = table_name && primary_key
+      if key.is_a?(String) && attributes[key]&.type.is_a?(ActiveRecord::Type::Uuid)
+        attributes[key] = attributes[key].with_user_default(-> { ActiveRecord::Type::Uuid.generate })
+      end
+    end
   end
-
-  private
-    def define_uuid_primary_key_pending_default
-      if uuid_primary_key?
-        pending_attribute_modifications << PendingUuidDefault.new(primary_key)
-      end
-    rescue ActiveRecord::StatementInvalid
-      # Table doesn't exist yet
-    end
-
-    def uuid_primary_key?
-      table_name && primary_key && schema_cache.columns_hash(table_name)[primary_key]&.type == :uuid
-    end
-
-    PendingUuidDefault = Struct.new(:name) do
-      def apply_to(attribute_set)
-        attribute_set[name] = attribute_set[name].with_user_default(-> { ActiveRecord::Type::Uuid.generate })
-      end
-    end
 end
 
 module MysqlUuidAdapter
