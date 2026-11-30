@@ -44,7 +44,7 @@ class ZipFile::Reader::IO
       until drained? || (length && buffered >= length)
         drop_consumed
 
-        chunk = @extractor.extract(slice_size(length))
+        chunk = @reader.extract(@entry, @extractor, slice_size(length))
 
         if chunk.nil?
           @drained = true
