@@ -339,9 +339,12 @@ class GemfileDriftForwarder
 
     def patch_checksum(content, name)
       replacement = oss_checksum_line(name)
+      replaced = false
 
       map_lines(content) do |line, section|
         if section == "CHECKSUMS" && line.match?(/\A {2}#{Regexp.escape(name)} \(/)
+          next if replaced
+          replaced = true
           replacement
         else
           line
@@ -566,6 +569,34 @@ when "self-test"
       refute_includes saas_content, "sha256"
     end
 
+    def test_forward_writes_each_checksum_of_a_native_gem_once
+      write_lockfiles(
+        oss_version: "1.4.0", oss_deps: "  shared_gem (~> 1.4)\n  oss_only_gem", oss_checksum: "e" * 64,
+        saas_version: "1.3.2", saas_deps: "  shared_gem (~> 1.3)\n  saas_only_gem", saas_checksum: "f" * 64
+      )
+      add_platform_variant("Gemfile.lock", "1.4.0", "d" * 64)
+      add_platform_variant("Gemfile.saas.lock", "1.3.2", "c" * 64)
+
+      capture_io { GemfileDriftForwarder.new.forward }
+
+      assert_includes File.read("Gemfile.saas.lock"),
+        "CHECKSUMS\n  shared_gem (1.4.0) sha256=#{"e" * 64}\n  shared_gem (1.4.0-x86_64-linux) sha256=#{"d" * 64}\n\n"
+    end
+
+    def test_forward_replaces_checksums_when_the_variant_counts_differ_and_leaves_neighbours_alone
+      write_lockfiles(
+        oss_version: "1.4.0", oss_deps: "  shared_gem (~> 1.4)\n  oss_only_gem", oss_checksum: "e" * 64,
+        saas_version: "1.3.2", saas_deps: "  shared_gem (~> 1.3)\n  saas_only_gem", saas_checksum: "f" * 64
+      )
+      add_platform_variant("Gemfile.lock", "1.4.0", "d" * 64)
+      File.write("Gemfile.saas.lock", File.read("Gemfile.saas.lock").sub(/^  shared_gem \(1\.3\.2\) sha256=.*\n/, "  my-shared_gem (1.0.0) sha256=#{"b" * 64}\n\\0  shared_gem-extra (1.0.0) sha256=#{"c" * 64}\n"))
+
+      capture_io { GemfileDriftForwarder.new.forward }
+
+      assert_includes File.read("Gemfile.saas.lock"),
+        "CHECKSUMS\n  my-shared_gem (1.0.0) sha256=#{"b" * 64}\n  shared_gem (1.4.0) sha256=#{"e" * 64}\n  shared_gem (1.4.0-x86_64-linux) sha256=#{"d" * 64}\n  shared_gem-extra (1.0.0) sha256=#{"c" * 64}\n\n"
+    end
+
     def test_detects_gem_in_oss_lock_missing_from_saas_lock
       File.write("Gemfile.lock", <<~LOCK)
         GEM
@@ -702,6 +733,13 @@ when "self-test"
       def write_lockfiles(oss_version:, oss_deps:, saas_version:, saas_deps:, oss_checksum: "a" * 64, saas_checksum: "b" * 64)
         File.write("Gemfile.lock", LOCKFILE_TEMPLATE % { shared_version: oss_version, dependencies: oss_deps, shared_checksum: oss_checksum })
         File.write("Gemfile.saas.lock", LOCKFILE_TEMPLATE % { shared_version: saas_version, dependencies: saas_deps, shared_checksum: saas_checksum })
+      end
+
+      def add_platform_variant(path, version, checksum)
+        content = File.read(path)
+          .sub("    shared_gem (#{version})\n", "\\0    shared_gem (#{version}-x86_64-linux)\n")
+          .sub(/^  shared_gem \(#{Regexp.escape(version)}\) sha256=.*\n/, "\\0  shared_gem (#{version}-x86_64-linux) sha256=#{checksum}\n")
+        File.write(path, content)
       end
 
       def write_lockfiles_with_new_transitive_dep
