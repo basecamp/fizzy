@@ -4,41 +4,26 @@ require "capybara/selenium/driver"
 # Chrome 158 rejects Storage.clearDataForOrigin with the "*" origin, which Capybara 3.40's
 # ChromeDriver#reset! sends after every system test, so each one errors in teardown with
 # "invalid argument: * is not a valid URL" (teamcapybara/capybara#2865). Until a Capybara
-# release fixes it, clear every cookie, and the local storage of each origin the tab visited
-# (a test can end on another origin, such as an OAuth callback), instead. Remove this once
-# Capybara is past 3.40.0 with the fix.
+# release fixes it, clear every cookie, and the local storage of the origins Capybara's server
+# answers on, instead. Every page these tests load comes from that server, as 127.0.0.1 or as
+# localhost (the OAuth callbacks), in any tab; an origin elsewhere would not be cleared. Remove
+# this once Capybara is past 3.40.0 with the fix.
 module ChromeResetWithoutWildcardOrigin
-  def reset!
-    @origins_before_reset = visited_origins if @browser
-    super
-  end
-
   private
     def execute_cdp(cmd, params = {})
       if cmd == "Storage.clearDataForOrigin" && params[:origin] == "*"
         super("Network.clearBrowserCookies")
         if params[:storageTypes].to_s.include?("local_storage")
-          Array(@origins_before_reset).each do |origin|
-            super(cmd, origin: origin, storageTypes: "local_storage")
-          end
+          app_server_origins.each { |origin| super(cmd, origin: origin, storageTypes: "local_storage") }
         end
       else
         super
       end
     end
 
-    def visited_origins
-      urls = execute_cdp("Page.getNavigationHistory").fetch("entries", []).map { |entry| entry["url"] }
-      urls.filter_map { |url| origin_of(url) }.uniq
-    rescue Selenium::WebDriver::Error::WebDriverError
-      Array(origin_of(current_url))
-    end
-
-    def origin_of(url)
-      uri = URI.parse(url.to_s)
-      uri.origin if uri.is_a?(URI::HTTP)
-    rescue URI::InvalidURIError
-      nil
+    def app_server_origins
+      port = Capybara.current_session.server&.port
+      port ? [ "http://127.0.0.1:#{port}", "http://localhost:#{port}" ] : []
     end
 end
 Capybara::Selenium::Driver::ChromeDriver.prepend(ChromeResetWithoutWildcardOrigin)

@@ -19,4 +19,19 @@ class SessionResetTest < ApplicationSystemTestCase
     visit other_url
     assert_nil evaluate_script("localStorage.getItem('reset-check')")
   end
+
+  test "a reset clears local storage on an origin visited only in a second tab" do
+    port = Capybara.current_session.server.port
+    visit "http://127.0.0.1:#{port}/up"
+
+    within_window(open_new_window) do
+      visit "http://localhost:#{port}/up"
+      execute_script "localStorage.setItem('reset-check', 'second tab')"
+    end
+
+    Capybara.reset_sessions!
+
+    visit "http://localhost:#{port}/up"
+    assert_nil evaluate_script("localStorage.getItem('reset-check')")
+  end
 end
