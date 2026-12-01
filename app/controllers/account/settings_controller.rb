@@ -6,7 +6,7 @@ class Account::SettingsController < ApplicationController
 
   def show
     respond_to do |format|
-      format.html { @users = @account.users.active.alphabetically.includes(:identity) }
+      format.html { @users = @account.users.active.alphabetically.includes(:identity, :avatar_attachment) }
       format.json
     end
   end

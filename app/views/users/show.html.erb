@@ -12,7 +12,7 @@
       <% end %>
 
       <div class="avatar txt-xx-large center fill-white btn--circle hide-focus-ring">
-        <%= image_tag user_avatar_path(@user), alt: "Profile avatar for #{@user.name}" %>
+        <%= image_tag user_avatar_path(@user, v: @user.avatar_version), alt: "Profile avatar for #{@user.name}" %>
       </div>
 
       <div class="flex flex-column gap-half margin-block-end">
