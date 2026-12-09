@@ -41,10 +41,10 @@ module Authentication::ViaMagicLink
     end
 
     def set_pending_authentication_token(magic_link)
+      # Inherit the app-wide SameSite setting so sign-in works in Superconductor's preview iframe in development
       cookies[:pending_authentication_token] = {
         value: pending_authentication_token_verifier.generate(magic_link.identity.email_address, expires_at: magic_link.expires_at),
         httponly: true,
-        same_site: :lax,
         expires: magic_link.expires_at
       }
     end
