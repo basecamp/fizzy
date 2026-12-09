@@ -48,7 +48,7 @@ Refer to the [Kamal documentation](https://kamal-deploy.org/docs/configuration/e
 To store your secrets, create the file `.kamal/secrets` and enter something like the following:
 
 ```ini
-SECRET_KEY_BASE=12345
+SECRET_KEY_BASE=<the output of bin/rails secret>
 VAPID_PUBLIC_KEY=something
 VAPID_PRIVATE_KEY=somethingelse
 SMTP_USERNAME=email-provider-username

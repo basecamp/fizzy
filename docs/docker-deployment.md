@@ -45,7 +45,7 @@ bin/rails secret
 Once you have one, set it in the `SECRET_KEY_BASE` environment variable:
 
 ```sh
-docker run --env SECRET_KEY_BASE=abcdefabcdef ...
+docker run --env SECRET_KEY_BASE=<the output of bin/rails secret> ...
 ```
 
 Personal access tokens and OAuth credentials are looked up by a keyed digest (HMAC-SHA256) rather than by the token itself.
@@ -198,7 +198,7 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      - SECRET_KEY_BASE=abcdefabcdef
+      - SECRET_KEY_BASE=<the output of bin/rails secret>
       - TLS_DOMAIN=fizzy.example.com
       - BASE_URL=https://fizzy.example.com
       - MAILER_FROM_ADDRESS=fizzy@example.com
