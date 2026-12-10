@@ -55,6 +55,20 @@ class SurfguardPolicyTest < ActiveSupport::TestCase
     assert_equal "93.184.216.34", resolve("multi.example.com")
   end
 
+  test "blocks a network the deployment denies" do
+    with_outbound_policy Surfguard::Policy.default.deny("93.184.215.0/24") do
+      stub_dns_resolution("93.184.215.14")
+      assert_nil resolve("ours.example.com")
+    end
+  end
+
+  test "allows a public address outside the denied networks" do
+    with_outbound_policy Surfguard::Policy.default.deny("93.184.215.0/24") do
+      stub_dns_resolution("93.184.216.34")
+      assert_equal "93.184.216.34", resolve("public.example.com")
+    end
+  end
+
   # IPv6 address format tests (SSRF bypass prevention)
 
   test "blocks IPv4-mapped IPv6 addresses with private IPs" do
@@ -180,6 +194,6 @@ class SurfguardPolicyTest < ActiveSupport::TestCase
     # Exactly what Webhook::Delivery#resolved_ip and
     # Push::Subscription#resolved_endpoint_ip do with the host they pin on.
     def resolve(host)
-      Surfguard.resolve_public_ips(host).first
+      Surfguard.resolve_public_ips(host, policy: Rails.configuration.x.outbound_policy).first
     end
 end
