@@ -240,15 +240,22 @@ class Oauth::AuthorizationsController < Oauth::BaseController
 
     # A grant for the hosted MCP server is audienced to it (RFC 8707), and so
     # bound to one account. A resource naming Fizzy's own API, or none, keeps
-    # the grant identity-wide, as every grant has been.
+    # the grant identity-wide, as every grant has been, unless the request
+    # asks for the mcp scope: with no resource, that names the MCP server's
+    # (Oauth.default_mcp_resource), the authorization server's default for
+    # such a request (RFC 8707 §2). Naming Fizzy's API beside it contradicts it.
     def set_audience
       unless performed?
         if !single_resource?
           redirect_with_error "invalid_target", "Only one resource indicator is supported"
         elsif Oauth.mcp_resource?(resource_param)
           @audience = resource_param
-        elsif !resource_param.nil? && resource_param != "" && !service_resource?(resource_param)
+        elsif resource_param.nil? || resource_param == ""
+          @audience = Oauth.default_mcp_resource if Oauth.mcp_scope?(params[:scope])
+        elsif !service_resource?(resource_param)
           redirect_with_error "invalid_target", "Unknown resource"
+        elsif Oauth.mcp_scope?(params[:scope])
+          redirect_with_error "invalid_target", "The mcp scope is for the MCP server's resource, not this one"
         end
       end
     end
