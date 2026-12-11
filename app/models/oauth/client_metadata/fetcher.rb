@@ -116,7 +116,7 @@ class Oauth::ClientMetadata::Fetcher
 
     Bulkhead.acquire do
       Timeout.timeout(remaining_time(deadline), FetchOverrun) do
-        if address = Surfguard.resolve_public_ip(uri.to_s, policy: :iana_special_use)
+        if address = Surfguard.resolve_public_ip(uri.to_s, policy: Rails.configuration.x.outbound_policy.iana_special_use)
           perform_request(uri, address, etag: etag, deadline: deadline)
         else
           Result.failure(:blocked_address)

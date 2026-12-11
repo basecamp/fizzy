@@ -68,6 +68,7 @@ env:
     MYSQL_SOLID_QUEUE_HOST: <%= @solidqueue_db %>
     MYSQL_SOLID_CACHE_HOST: fizzy-beta-solidcache-db-101.df-iad-int.37signals.com
   secret:
+    - SURFGUARD_DENIED_NETWORKS
     - RAILS_MASTER_KEY
     - MYSQL_ALTER_PASSWORD
     - MYSQL_ALTER_USER

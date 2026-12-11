@@ -16,6 +16,13 @@ module DnsTestHelper
     Resolv.stubs(:getaddresses).raises(error)
   end
 
+  def with_outbound_policy(policy)
+    original, Rails.configuration.x.outbound_policy = Rails.configuration.x.outbound_policy, policy
+    yield
+  ensure
+    Rails.configuration.x.outbound_policy = original
+  end
+
   def stub_web_push_dns_resolution
     stub_dns_resolution(WEB_PUSH_PUBLIC_TEST_IP)
   end
