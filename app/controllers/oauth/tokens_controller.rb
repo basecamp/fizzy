@@ -329,12 +329,14 @@ class Oauth::TokensController < Oauth::BaseController
     # scope, and the empty scope list below rejects it, since no scope-token is
     # a malformed scope (RFC 6749 §3.3), not a request for the full grant.
     # offline_access is weighed out first (Oauth.requested_scopes): it asks
-    # for the refresh token this grant already has.
+    # for the refresh token this grant already has. So is mcp, which a grant
+    # audienced to the MCP server already has and no other can be given.
     def set_refresh_scope
       granted = granted_scopes(@access_token.permission)
       requested = params.key?(:scope) ? Oauth.requested_scopes(params[:scope]) : granted
+      mcp_held = !Oauth.mcp_scope?(params[:scope]) || Oauth.mcp_resource?(@access_token.audience)
 
-      if requested.present? && requested.all? { |scope| granted.include?(scope) }
+      if mcp_held && requested.present? && requested.all? { |scope| granted.include?(scope) }
         @refresh_permission = requested.include?("write") ? "write" : "read"
       else
         # A retry within the grace window is a replay even when its scope is

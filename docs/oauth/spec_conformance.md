@@ -169,13 +169,19 @@ Status key:
 | OB-1: one Yabeda `oauth` group under bc3's names and labels | **Fixed** #3204 `oauth-audit-metrics`, SaaS only (`saas/lib/yabeda/oauth.rb`): `token_grants_total`, `token_errors_total`, `token_request_duration_seconds`, `authorization_grants_total`, `authorization_denials_total`, `revocations_total`, `family_revocations_total`, `replays_total{kind=grace\|reuse}`, `dcr_registrations_total`, `dcr_rejections_total`, `rate_limit_hits_total`, `cleanup_step_failures_total`. Core code reports events and notifications only, so OSS doesn't depend on Yabeda. No client id is a label, and the scrape already adds `app="fizzy"`. |
 | AU-2, AU-3, OB-2 | **Planned**. AU-2 needs an admin disable action, which Fizzy doesn't have. OB-2 is the dashboard and alerts, kept as code. |
 
+## RFC 8707: resource indicators and the `mcp` scope
+
+| Requirement | Status |
+|---|---|
+| A grant for the hosted MCP server is audienced to its resource, and Fizzy's API refuses an audienced token | **Fixed** #3213. A `resource` naming a configured MCP resource (`FIZZY_OAUTH_MCP_RESOURCES`) audiences the grant. Naming Fizzy's API, or naming nothing, keeps the grant identity-wide. Any other resource, or more than one, is `invalid_target`. A code or refresh may name only the grant's own resource (§2.2: confirm, never confer). |
+| One account per connection: an audienced grant is bound to the account picked at consent | **Fixed** #3213 |
+| RFC 8693 token exchange for the MCP server | **Fixed** #3214. The exchange accepts only an audienced, account-bound subject. |
+| `mcp` scope: an MCP client that sends no `resource` but asks for `mcp` gets a grant audienced to the MCP server | **Fixed** #3374, as bc3's `mcp` scope. Copilot Studio's dynamic discovery, among others, sends no `resource` on any request; it does ask for the scopes the MCP server's protected-resource metadata lists. `mcp` is an entitlement, not an API scope: the access level is still `read` or `read write`, named beside it, and `mcp` alone is `invalid_scope`, as `offline_access` alone is. Only a self-registered client (dynamic registration or a metadata document) may ask for it, and only where exactly one MCP resource is configured; with none or several it's unknown (`invalid_scope`) and isn't listed in `scopes_supported`. With no `resource` it names that resource; beside the MCP resource it changes nothing; beside Fizzy's API it's `invalid_target`. The grant then goes through the same account choice at consent. The switch-account form carries the resource, so the request comes back audienced. A request without `mcp` and without `resource` stays identity-wide, as before. A refresh may name `mcp` only for a grant audienced to an MCP resource. Responses report the access level (`read write`) without `mcp`, as they did for an audienced grant before; nothing stores it, since the audience is the entitlement. |
+
 ## Parity with bc3 not yet built
 
 | Capability | Status |
 |---|---|
-| RFC 8707 resource indicators and audience stamping; the API refuses audienced tokens | **Planned**: Phase B. The `resource` parameter is ignored today, which RFC 6749 §3.1 permits. Must ship before any MCP-audienced token is issued. |
-| One account per connection (account-bound grants, account picker at consent) | **Planned**: Phase B, Decision 4. OAuth tokens are identity-wide today, like personal access tokens. |
-| RFC 8693 token exchange for the MCP server | **Planned**: Phase C, on top of B. Copy bc3's error table. |
 | Per-client token rate limit after confidential authentication | **Planned**: Phase C |
 | DPoP-bound delegated tokens, replay store (port the bc3#12535 fix), `htu` behind kamal-proxy | **Planned**: Phase C′. #3158 already parses the scheme, so the DPoP branch can reuse it. The binding check must be keyed on the token row, not on the header. |
 | CIMD (URL client ids, recognized hosts, SSRF-guarded via Surfguard) | **Planned**: Phase C′, after DPoP |

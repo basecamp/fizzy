@@ -284,10 +284,21 @@ class Oauth::Client < ApplicationRecord
   end
 
   # offline_access rides along unweighed (Oauth::REFRESH_ONLY_SCOPES), but
-  # it can't stand in for a scope: alone, it asks for nothing.
+  # it can't stand in for a scope: alone, it asks for nothing. Nor can mcp,
+  # which a self-registered client may add where one MCP resource is
+  # configured (allows_mcp_scope?).
   def allows_scope?(requested_scope)
     requested = Oauth.requested_scopes(requested_scope)
-    requested.present? && requested.all? { |s| scopes.include?(s) }
+    requested.present? && requested.all? { |s| scopes.include?(s) } && (!Oauth.mcp_scope?(requested_scope) || allows_mcp_scope?)
+  end
+
+  # The MCP clients that leave out the resource parameter are the ones that
+  # register themselves, by dynamic registration or a metadata document, so
+  # mcp is theirs to ask for, whatever scopes their row lists: an existing
+  # row needs no rewrite. An operator-provisioned client says what it is for
+  # by its resource parameter.
+  def allows_mcp_scope?
+    self_registered? && Oauth.default_mcp_resource.present?
   end
 
   private

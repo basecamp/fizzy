@@ -13,10 +13,33 @@ module Oauth
   # and drops it: Claude, Cursor and Muse send it beside the scopes they want.
   REFRESH_ONLY_SCOPES = %w[ offline_access ]
 
-  # The scopes a request names, less the refresh-only ones. A request naming
-  # nothing else names no scope at all.
+  # mcp is an entitlement to the hosted MCP server, as bc3's Oauth::Scope::MCP
+  # is, not an API surface: a grant asking for it is audienced to the MCP
+  # server's resource (RFC 8707), which Fizzy's API refuses, and its access
+  # level is still read or write, named beside it. It stands in for a
+  # resource parameter for the MCP clients that send none (Copilot Studio's
+  # dynamic discovery among them) but ask for the scopes the MCP server's
+  # protected resource metadata advertises. It names no access of its own,
+  # so it is never part of a grant's permission, and a request naming it
+  # alone, like offline_access alone, asks for nothing.
+  MCP_SCOPE = "mcp"
+
+  # The scopes a request names, less the refresh-only ones and mcp, which
+  # are weighed apart from access (mcp_scope?). A request naming nothing else
+  # names no scope at all.
   def self.requested_scopes(scope)
-    scope.to_s.split - REFRESH_ONLY_SCOPES
+    scope.to_s.split - REFRESH_ONLY_SCOPES - [ MCP_SCOPE ]
+  end
+
+  def self.mcp_scope?(scope)
+    scope.is_a?(String) && scope.split.include?(MCP_SCOPE)
+  end
+
+  # The MCP resource an mcp scope stands for: the one configured, or none
+  # when several are, since the scope can't say which. Only then is mcp a
+  # scope this server issues at all.
+  def self.default_mcp_resource
+    mcp_resources.sole if mcp_resources.one?
   end
 
   # The protected resources, other than Fizzy's own API, that an OAuth grant
