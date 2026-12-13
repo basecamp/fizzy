@@ -2,6 +2,11 @@ require "test_helper"
 
 # prompt and login_hint at the authorization endpoint (OpenID Connect Core §3.1.2.1).
 class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
+  include OauthAvailabilityTestHelper
+
+  METADATA_URL = "https://tools.example.com/client.json"
+  METADATA_CALLBACK = "http://127.0.0.1:9999/callback"
+
   setup do
     @client = oauth_clients(:mcp_client)
   end
@@ -200,18 +205,38 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
   end
 
   test "prompt=none with nobody signed in never fetches a client's metadata document" do
-    url = "https://tools.example.com/client.json"
-    WebMock.disable_net_connect!(allow_localhost: true)
-    stub_dns_resolution("160.79.104.10")
-    stub_request(:get, url).to_return \
-      status: 200,
-      body: { client_id: url, client_name: "Tools", redirect_uris: [ "http://127.0.0.1:9999/callback" ], scope: "read" }.to_json,
-      headers: { content_type: "application/json" }
+    stub = stub_metadata_document
 
-    get_consent prompt: "none", client_id: url, redirect_uri: "http://127.0.0.1:9999/callback"
+    get_consent prompt: "none", client_id: METADATA_URL, redirect_uri: METADATA_CALLBACK
 
-    assert_not_requested :get, url
+    assert_not_requested stub
     assert_response :bad_request
+    assert_select "p", text: Oauth::AuthorizationsController::UNKNOWN_CLIENT_MESSAGE
+  end
+
+  test "prompt=none with nobody signed in finds a stored metadata document client, without fetching it again" do
+    stub = stub_metadata_document
+    provision_metadata_document_client
+    stub_request(:get, METADATA_URL).to_raise("fetched again")
+
+    get_consent prompt: "none", client_id: METADATA_URL, redirect_uri: METADATA_CALLBACK
+
+    assert_requested stub, times: 1
+    assert_equal "login_required", Rack::Utils.parse_query(URI.parse(response.location).query)["error"]
+  end
+
+  test "prompt=none with nobody signed in holds a stored client to the checks a fetched one meets" do
+    stub_metadata_document
+    provision_metadata_document_client
+
+    [ { cimd_blocked_domains: %w[ example.com ] }, { cimd_open_registration: false } ].each do |settings|
+      with_oauth_config(**settings) do
+        get_consent prompt: "none", client_id: METADATA_URL, redirect_uri: METADATA_CALLBACK
+
+        assert_response :bad_request
+        assert_select "p", text: Oauth::AuthorizationsController::UNKNOWN_CLIENT_MESSAGE
+      end
+    end
   end
 
   test "prompt=none beside any other value is invalid_request" do
@@ -242,6 +267,13 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
     assert_error_redirect "invalid_request"
   end
 
+  test "a prompt that isn't a single string is refused with nobody signed in, before sign-in" do
+    get_consent prompt: [ "none" ]
+
+    assert_error_redirect "invalid_request"
+    assert_nil session[:return_to_after_authenticating]
+  end
+
   private
     def authorization_params(**overrides)
       {
@@ -261,6 +293,23 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
 
     def post_switch(params)
       untenanted { post oauth_authorization_switch_path, params: params }
+    end
+
+    def stub_metadata_document
+      WebMock.disable_net_connect!(allow_localhost: true)
+      stub_dns_resolution("160.79.104.10")
+      stub_request(:get, METADATA_URL).to_return \
+        status: 200,
+        body: { client_id: METADATA_URL, client_name: "Tools", redirect_uris: [ METADATA_CALLBACK ], scope: "read" }.to_json,
+        headers: { content_type: "application/json" }
+    end
+
+    # Consenting stores the client; signing out leaves it stored.
+    def provision_metadata_document_client
+      sign_in_as :david
+      untenanted { post oauth_authorization_path, params: authorization_params(client_id: METADATA_URL, redirect_uri: METADATA_CALLBACK) }
+      assert Oauth::Client.find_presented(METADATA_URL)&.metadata_document?
+      sign_out
     end
 
     def assert_redirected_to_sign_in(**params)

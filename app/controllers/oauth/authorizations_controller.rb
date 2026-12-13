@@ -160,8 +160,10 @@ class Oauth::AuthorizationsController < Oauth::BaseController
       @prompt_values ||= params[:prompt].is_a?(String) ? params[:prompt].split(" ").uniq : []
     end
 
+    # A prompt that isn't one string is refused (validate_single_valued_parameters)
+    # without sending anyone to sign in first, as none is answered.
     def silent_request?
-      action_name == "new" && prompt_values.include?("none")
+      action_name == "new" && (prompt_values.include?("none") || malformed_parameter_names.include?("prompt"))
     end
 
     # A session or a bearer token is used if there is one; with neither, the
@@ -208,17 +210,14 @@ class Oauth::AuthorizationsController < Oauth::BaseController
     #
     # A prompt=none request with nobody signed in never fetches a document: an
     # anonymous request mustn't make Fizzy fetch from anywhere. It finds a
-    # client only if one is already stored.
+    # client only if one is already stored and still eligible.
     def metadata_document_client
       if denial?
         metadata_document_client_for_denial
       elsif Oauth::Availability.metadata_documents_enabled?(params[:client_id])
-        if authenticated?
-          resolution = Oauth::ClientMetadata::Resolver.new(params[:client_id], requester: Current.identity).resolve(persist: persist_metadata_document?)
-          resolution.client || refuse_metadata_document(resolution)
-        else
-          stored_metadata_document_client
-        end
+        resolution = Oauth::ClientMetadata::Resolver.new(params[:client_id], requester: Current.identity) \
+          .resolve(persist: persist_metadata_document?, fetch: authenticated?)
+        resolution.client || refuse_metadata_document(resolution)
       end
     end
 

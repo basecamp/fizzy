@@ -35,6 +35,20 @@
     }
   }
 
+  /* "Sign in as …" names an address up to 254 characters long, so the switch
+     wraps within the header rather than running past a narrow screen */
+  .oauth-consent__identity--switch {
+    form,
+    button {
+      max-inline-size: 100%;
+    }
+
+    button {
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+  }
+
   /* The unchecked-app warnings, and the webhooks an app leaves running */
   .oauth-client__warning,
   .connected-app__unrecognized,
