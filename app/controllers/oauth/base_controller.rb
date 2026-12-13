@@ -26,7 +26,7 @@ class Oauth::BaseController < ApplicationController
   # it as a credential, and one that isn't a string fails authentication
   # (invalid_client) like any wrong secret.
   SINGLE_VALUED_PARAMETERS = %w[
-    client_id redirect_uri scope state
+    client_id redirect_uri scope state prompt
     code code_verifier code_challenge code_challenge_method response_type
     grant_type refresh_token token token_type_hint
     resource subject_token subject_token_type requested_token_type audience account_id

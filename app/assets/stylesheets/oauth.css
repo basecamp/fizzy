@@ -28,7 +28,8 @@
     margin-block-start: 0.2em;
     text-align: center;
 
-    > span {
+    > span,
+    > p {
       min-inline-size: 0;
       overflow-wrap: anywhere;
     }

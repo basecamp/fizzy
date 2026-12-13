@@ -11,14 +11,25 @@
 <% content_for :header do %>
   <h1 class="header__title">Connect this app to Fizzy?</h1>
 
-  <%# "Use a different account?" signs out and returns whoever signs in to this same request %>
-  <div class="oauth-consent__identity flex align-center justify-center gap-half txt-small txt-subtle">
-    <span>Signed in as <strong><%= Current.identity.email_address %></strong></span>
-    <%= button_to "Use a different account?", oauth_authorization_switch_path,
-          params: { client_id: @client.client_id, redirect_uri: @redirect_uri, response_type: "code", scope: @scope,
-            state: @state, code_challenge: @code_challenge, code_challenge_method: "S256", resource: @resource }.compact,
-          class: "btn btn--plain txt-link txt-small", form: { data: { turbo: false } } %>
-  </div>
+  <%# A login_hint naming someone else, or prompt=select_account, puts switching
+      first. The hint is only the app's word, so Authorize still connects
+      whoever is signed in: the person decides. %>
+  <% if @switch_first %>
+    <div class="oauth-consent__identity oauth-consent__identity--switch flex flex-column align-center gap-half">
+      <% if @signed_in_as_someone_else %>
+        <p class="margin-none" role="note">This app asked to connect <strong><%= @login_hint %></strong>. You&rsquo;re signed in as <strong><%= Current.identity.email_address %></strong>.</p>
+        <%= render "oauth/authorizations/switch", label: "Sign in as #{@login_hint}", class: "btn btn--link txt-medium" %>
+      <% else %>
+        <p class="margin-none">Signed in as <strong><%= Current.identity.email_address %></strong></p>
+        <%= render "oauth/authorizations/switch", label: "Use a different account", class: "btn btn--link txt-medium" %>
+      <% end %>
+    </div>
+  <% else %>
+    <div class="oauth-consent__identity flex align-center justify-center gap-half txt-small txt-subtle">
+      <span>Signed in as <strong><%= Current.identity.email_address %></strong></span>
+      <%= render "oauth/authorizations/switch", label: "Use a different account?" %>
+    </div>
+  <% end %>
 <% end %>
 
 <article class="oauth-consent panel panel--wide shadow center txt-align-start margin-block-start-half">
@@ -45,7 +56,7 @@
     </p>
 
     <div class="oauth-consent__actions flex gap">
-      <%= f.button type: :submit, class: "btn btn--link txt-medium" do %>
+      <%= f.button type: :submit, class: "btn #{@switch_first ? "btn--outline" : "btn--link"} txt-medium" do %>
         <span>Authorize</span>
       <% end %>
 

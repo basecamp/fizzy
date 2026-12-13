@@ -43,9 +43,10 @@ module Fizzy
     #   body, content  a comment's body, a step's content, a reaction's content
     #   name           a board's, column's, account's or person's name
     #   email_address  an email address change
+    #   login_hint     the address an OAuth client hints at, which fills in sign-in
     #   timezone_name  a person's time zone
     config.filter_parameters += [
-      /(?:\A|[.\[])q\]?(?:\[\])?\z/, /(?:\A|[.\[])filter\]?(?:\[\])?\z/, :terms, :title, :description, :body, :content, :name, :email_address, :timezone_name
+      /(?:\A|[.\[])q\]?(?:\[\])?\z/, /(?:\A|[.\[])filter\]?(?:\[\])?\z/, :terms, :title, :description, :body, :content, :name, :email_address, :login_hint, :timezone_name
     ]
 
     # Include the `lib` directory in autoload paths. Use the `ignore:` option

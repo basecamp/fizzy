@@ -53,6 +53,19 @@ module Oauth
     resource.is_a?(String) && resource.present? && mcp_resources.include?(resource)
   end
 
+  # The longest address SMTP can deliver to (RFC 5321 §4.5.3.1.3).
+  LOGIN_HINT_MAXIMUM_LENGTH = 254
+
+  # The email address a client's login_hint names (OpenID Connect Core
+  # §3.1.2.1), or nil. It's only a hint, never authority: it prefills sign-in
+  # and lets consent say when someone else is signed in. Anything that isn't a
+  # plausible address is ignored rather than refused.
+  def self.login_hint(value)
+    if value.is_a?(String) && value.length <= LOGIN_HINT_MAXIMUM_LENGTH && value.match?(URI::MailTo::EMAIL_REGEXP)
+      value
+    end
+  end
+
   def self.loopback_host?(host)
     LOOPBACK_HOSTS.include?(URI.decode_www_form_component(host.to_s).downcase)
   rescue ArgumentError

@@ -7,6 +7,10 @@ class Oauth::AuthorizationsController < Oauth::BaseController
   LOOKUP_PARAMETERS = %w[ client_id redirect_uri ]
   UNKNOWN_CLIENT_MESSAGE = "Fizzy doesn't recognize this app. It may have been removed since you started. Start again from the app."
   GRANT_CAP_MESSAGE = "You've connected as many apps from developers Fizzy doesn't know as it allows. Disconnect one in Connected apps to connect another."
+  # The parameters a request is rebuilt from to resume it after someone signs
+  # in (resume_url), its login_hint aside, which is carried only when plausible.
+  RESUMED_PARAMS = %i[ client_id redirect_uri response_type scope state code_challenge code_challenge_method resource ]
+  UNRESUMABLE_MESSAGE = "This request is too long to pick up again after switching. Sign out, sign in as the right person, then connect from the app again."
 
   # The sign-in pages' layout: the Fizzy logo heads every page, with no account
   # menu, since authorizing happens outside any one account.
@@ -25,11 +29,15 @@ class Oauth::AuthorizationsController < Oauth::BaseController
   # it. A denial is never gated: it only tells the client no.
   before_action :require_issuance_enabled, unless: :denial?
   before_action :require_single_valued_parameters
-  before_action :save_oauth_return_url
-  before_action :require_authentication
+  # prompt=none may not send anyone to sign in, so a request without a session
+  # goes on unauthenticated, to be answered login_required once its client and
+  # redirect are checked (answer_prompt).
+  before_action :save_oauth_return_url, unless: :silent_request?
+  before_action :require_authentication, unless: :silent_request?
+  before_action :authenticate_without_prompting, if: :silent_request?
   disallow_oauth_grants
 
-  before_action :require_admitted_identity, unless: :denial?
+  before_action :require_admitted_identity, unless: -> { denial? || !authenticated? }
 
   before_action :set_client
   before_action :validate_redirect_uri
@@ -42,15 +50,14 @@ class Oauth::AuthorizationsController < Oauth::BaseController
   before_action :validate_scope, unless: :denial?
   before_action :validate_state
   before_action :set_audience
+  before_action :answer_prompt, only: :new
   before_action :set_accounts, if: :audienced?, unless: :denial?
   before_action :set_account, if: :audienced?, unless: :denial?, only: :create
 
   def new
-    @scope = Oauth.canonical_scope(params[:scope].presence || "read")
-    @redirect_uri = params[:redirect_uri]
-    @state = params[:state]
-    @code_challenge = params[:code_challenge]
-    @resource = @audience
+    set_authorization_request
+    @signed_in_as_someone_else = @login_hint.present? && !@login_hint.casecmp?(Current.identity.email_address)
+    @switch_first = @signed_in_as_someone_else || prompt_values.include?("select_account")
 
     record_consent "shown"
   end
@@ -82,6 +89,15 @@ class Oauth::AuthorizationsController < Oauth::BaseController
   end
 
   private
+    def set_authorization_request
+      @scope = Oauth.canonical_scope(params[:scope].presence || "read")
+      @redirect_uri = params[:redirect_uri]
+      @state = params[:state]
+      @code_challenge = params[:code_challenge]
+      @resource = @audience
+      @login_hint = login_hint
+    end
+
     def record_consent(outcome)
       Oauth::Audit.record "consent.#{outcome}", client: @client, identity_id: Current.identity.id, actor: "user"
     end
@@ -117,10 +133,50 @@ class Oauth::AuthorizationsController < Oauth::BaseController
     # by their session cookie. The URL goes into the cookie-stored session,
     # which overflows (a 500) past 4KB once encrypted, so a request too long to
     # keep isn't kept: the person signs in and starts again from the app.
+    #
+    # The URL is kept without its prompt: signing in answers it, so the request
+    # resumed afterwards doesn't send the person to sign in again.
     def save_oauth_return_url
-      if request.get? && !find_session_by_cookie && request.url.bytesize <= RETURN_URL_MAXIMUM_LENGTH
-        session[:return_to_after_authenticating] = request.url
+      if request.get? && !find_session_by_cookie && (return_to = url_without_prompt).bytesize <= RETURN_URL_MAXIMUM_LENGTH
+        session[:return_to_after_authenticating] = return_to
       end
+    end
+
+    def url_without_prompt
+      if request.query_parameters.key?("prompt")
+        uri = URI.parse(request.url)
+        query = URI.decode_www_form(uri.query.to_s).reject { |name, _| name == "prompt" }
+        uri.query = (URI.encode_www_form(query) if query.any?)
+        uri.to_s
+      else
+        request.url
+      end
+    end
+
+    # The prompt values a request names (OpenID Connect Core §3.1.2.1), a
+    # space-delimited list. Values Fizzy doesn't know are ignored, and so is a
+    # prompt that isn't a string, until it's refused as malformed.
+    def prompt_values
+      @prompt_values ||= params[:prompt].is_a?(String) ? params[:prompt].split(" ").uniq : []
+    end
+
+    def silent_request?
+      action_name == "new" && prompt_values.include?("none")
+    end
+
+    # A session or a bearer token is used if there is one; with neither, the
+    # request goes on unauthenticated rather than to sign-in.
+    def authenticate_without_prompting
+      resume_session || authenticate_by_bearer_token
+    end
+
+    def login_hint
+      Oauth.login_hint(params[:login_hint])
+    end
+
+    # Sign-in starts with the address a client hinted at filled in.
+    def login_url
+      main_app.new_session_path(script_name: nil, **{ login_hint: login_hint }.compact)
     end
 
     # client_id is a single string by now (require_single_valued_parameters).
@@ -149,13 +205,25 @@ class Oauth::AuthorizationsController < Oauth::BaseController
     # Resolved without writing on GET, which reads from a replica, and persisted
     # on the authorization POST, before a code is minted. Off, every URL client_id
     # is an unknown client, provisioned or not.
+    #
+    # A prompt=none request with nobody signed in never fetches a document: an
+    # anonymous request mustn't make Fizzy fetch from anywhere. It finds a
+    # client only if one is already stored.
     def metadata_document_client
       if denial?
         metadata_document_client_for_denial
       elsif Oauth::Availability.metadata_documents_enabled?(params[:client_id])
-        resolution = Oauth::ClientMetadata::Resolver.new(params[:client_id], requester: Current.identity).resolve(persist: persist_metadata_document?)
-        resolution.client || refuse_metadata_document(resolution)
+        if authenticated?
+          resolution = Oauth::ClientMetadata::Resolver.new(params[:client_id], requester: Current.identity).resolve(persist: persist_metadata_document?)
+          resolution.client || refuse_metadata_document(resolution)
+        else
+          stored_metadata_document_client
+        end
       end
+    end
+
+    def stored_metadata_document_client
+      Oauth::Client.find_presented(params[:client_id]).then { |client| client if client&.metadata_document? }
     end
 
     def persist_metadata_document?
@@ -167,8 +235,7 @@ class Oauth::AuthorizationsController < Oauth::BaseController
     # Otherwise (no row, or a stale one the consent screen saw past) the
     # document is read again, without persisting it.
     def metadata_document_client_for_denial
-      row = Oauth::Client.find_presented(params[:client_id])
-      row = nil unless row&.metadata_document?
+      row = stored_metadata_document_client
 
       if (row.nil? || !row.allows_redirect?(params[:redirect_uri])) && Oauth::Availability.metadata_documents_enabled?(params[:client_id])
         Oauth::ClientMetadata::Resolver.resolve_for_read(params[:client_id], requester: Current.identity, consenting: false).client || row
@@ -258,6 +325,55 @@ class Oauth::AuthorizationsController < Oauth::BaseController
           redirect_with_error "invalid_target", "The mcp scope is for the MCP server's resource, not this one"
         end
       end
+    end
+
+    # OpenID Connect Core §3.1.2.1, once the request has passed every other
+    # check. consent changes nothing: consent is always asked. select_account
+    # puts switching first on the consent page, as a login_hint naming someone
+    # else does (new). The consent page always needs the person, so none is
+    # answered at once: login_required with nobody signed in, otherwise
+    # interaction_required. login asks whoever is signed in to sign in again,
+    # through the switch, which resumes this request without its prompt.
+    def answer_prompt
+      unless performed?
+        if prompt_values.include?("none") && prompt_values.many?
+          redirect_with_error "invalid_request", "prompt=none can't be combined with other prompt values"
+        elsif prompt_values.include?("none") && authenticated?
+          redirect_with_error "interaction_required", "Authorizing needs the person's consent"
+        elsif prompt_values.include?("none")
+          redirect_with_error "login_required", "Authorizing needs the person to sign in"
+        elsif prompt_values.include?("login") && Current.session
+          ask_to_sign_in_again
+        end
+      end
+    end
+
+    # Signing out is a write, and a GET may be served from a replica and may
+    # come from any site, so this asks for a click that posts to the switch.
+    def ask_to_sign_in_again
+      if resumable?
+        set_authorization_request
+        render :sign_in_again
+      else
+        refuse_unresumable_request
+      end
+    end
+
+    # The request rebuilt from its checked parameters, never taken as a URL,
+    # so the only place it can return anyone to is consent for this request.
+    # It carries no prompt: whoever signs in has answered it.
+    def resume_url
+      new_oauth_authorization_url(script_name: nil, **params.permit(*RESUMED_PARAMS).to_h.symbolize_keys, **{ login_hint: login_hint }.compact)
+    end
+
+    # A request too long to keep in the session can't be resumed, so the
+    # person stays signed in rather than signing out to nowhere.
+    def resumable?
+      resume_url.bytesize <= RETURN_URL_MAXIMUM_LENGTH
+    end
+
+    def refuse_unresumable_request
+      render_error "invalid_request", "Authorization request too long to resume after switching", message: UNRESUMABLE_MESSAGE
     end
 
     def audienced?

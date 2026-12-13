@@ -1,0 +1,5 @@
+<%# Signs out and returns whoever signs in to this same request (Oauth::Authorizations::SwitchesController) %>
+<%= button_to label, oauth_authorization_switch_path,
+      params: { client_id: @client.client_id, redirect_uri: @redirect_uri, response_type: "code", scope: @scope,
+        state: @state, code_challenge: @code_challenge, code_challenge_method: "S256", resource: @resource, login_hint: @login_hint }.compact,
+      class: local_assigns.fetch(:class, "btn btn--plain txt-link txt-small"), form: { data: { turbo: false } } %>
