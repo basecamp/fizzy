@@ -202,6 +202,7 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
 
     assert_response :bad_request
     assert_select "[data-oauth-error=?]", "login_required"
+    assert_select "p", text: /you need to sign in first/
   end
 
   test "prompt=none with nobody signed in never fetches a client's metadata document" do
