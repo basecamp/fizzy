@@ -1,11 +1,22 @@
 importScripts("<%= javascript_url("turbo-offline-umd.min") %>")
 
+// Turbo Offline tests a regular expression against the whole URL, query string included, so
+// /cards/new?x=1 would slip past /new$. These test the path alone. Turbo Offline also caches
+// any 200 by its URL, Cache-Control: no-store or not, so no rule takes pages that carry an
+// OAuth request or sign someone in: with no rule, the browser fetches them as it would
+// without a worker, and nothing keeps them.
+const pathMatches = (pattern) => (request) => pattern.test(new URL(request.url).pathname)
+const UNCACHED_PAGES = pathMatches(/\/(edit|pin|watch|new)$/)
+const SIGN_IN_AND_AUTHORIZATION = pathMatches(/^\/(oauth|session|signup)(\/|$)/)
+const SERVICE_WORKER = pathMatches(/\/service-worker\.js$/)
+const anyOf = (...conditions) => (request) => conditions.some((condition) => condition(request))
+
 // Documents - top-level navigation requests only
 // We need `cache: "no-cache"` here to work around
 // an annoying Safari PWA bug that predates offline mode
 TurboOffline.addRule({
   match: (request) => request.destination === "document",
-  except: /\/(edit|pin|watch|new)$/,
+  except: anyOf(SIGN_IN_AND_AUTHORIZATION, UNCACHED_PAGES),
   handler: TurboOffline.handlers.networkFirst({
     cacheName: "main",
     maxAge: 60 * 60 * 24 * 3,
@@ -26,7 +37,7 @@ TurboOffline.addRule({
 
 TurboOffline.addRule({
   match: /\/(boards|cards|users)\//,
-  except: /\/(edit|pin|watch|new)$/,
+  except: UNCACHED_PAGES,
   handler: TurboOffline.handlers.networkFirst({
     cacheName: "main",
     maxAge: 60 * 60 * 24 * 3,
@@ -51,7 +62,7 @@ TurboOffline.addRule({
 
 // Everything else
 TurboOffline.addRule({
-  except: /\/(service-worker\.js|edit|pin|watch|new)$/,
+  except: anyOf(SIGN_IN_AND_AUTHORIZATION, SERVICE_WORKER, UNCACHED_PAGES),
   handler: TurboOffline.handlers.networkFirst({
     cacheName: "main",
     maxAge: 60 * 60 * 24,
