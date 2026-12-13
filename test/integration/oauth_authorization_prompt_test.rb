@@ -140,6 +140,15 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
     assert_select "h1", text: "Connect this app to Fizzy?"
   end
 
+  test "prompt=login with nobody signed in keeps the rest of the request exactly as sent" do
+    query = authorization_params(state: nil).compact.to_query
+    untenanted { get "#{new_oauth_authorization_path}?#{query}&pr%6Fmpt=login&state=caf%C3%A9+x%20y" }
+
+    assert_redirected_to_sign_in
+    assert_equal "http://www.example.com#{new_oauth_authorization_path(script_name: nil)}?#{query}&state=caf%C3%A9+x%20y",
+      session[:return_to_after_authenticating]
+  end
+
   test "prompt=login on a request too long to resume is refused, and the person stays signed in" do
     sign_in_as :david
 

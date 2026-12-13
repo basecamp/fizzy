@@ -142,12 +142,12 @@ class Oauth::AuthorizationsController < Oauth::BaseController
       end
     end
 
+    # Pairs are dropped from the query as sent, never reparsed, so the rest of
+    # the URL is kept byte for byte, even bytes URI.parse would refuse.
     def url_without_prompt
       if request.query_parameters.key?("prompt")
-        uri = URI.parse(request.url)
-        query = URI.decode_www_form(uri.query.to_s).reject { |name, _| name == "prompt" }
-        uri.query = (URI.encode_www_form(query) if query.any?)
-        uri.to_s
+        query = request.query_string.split("&").reject { |pair| CGI.unescape(pair.split("=", 2).first.to_s) == "prompt" }.join("&")
+        [ request.url.split("?", 2).first, query.presence ].compact.join("?")
       else
         request.url
       end
