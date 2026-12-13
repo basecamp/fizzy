@@ -123,14 +123,14 @@ class Oauth::BaseController < ApplicationController
     end
 
     def raw_resource_count
-      encoded_resource_count(request.query_string) + body_resource_count
+      encoded_parameter_count(request.query_string, "resource") + body_resource_count
     end
 
     def body_resource_count
       if !request.request_parameters.key?("resource")
         0
       elsif request.content_mime_type == Mime[:url_encoded_form]
-        encoded_resource_count(request.raw_post)
+        encoded_parameter_count(request.raw_post, "resource")
       elsif request.content_mime_type == Mime[:json]
         JSON.parse(request.raw_post, allow_duplicate_key: false) && 1
       else
@@ -140,8 +140,11 @@ class Oauth::BaseController < ApplicationController
       2
     end
 
-    def encoded_resource_count(encoded)
-      URI.decode_www_form(encoded.to_s).count { |name, _| name == "resource" }
+    # How many times a name appears in a query string or form body as sent,
+    # bare names (resource, with no =) included. One that can't be decoded
+    # counts as a repeat, so it's refused.
+    def encoded_parameter_count(encoded, name)
+      URI.decode_www_form(encoded.to_s).count { |decoded_name, _| decoded_name == name }
     rescue ArgumentError
       2
     end

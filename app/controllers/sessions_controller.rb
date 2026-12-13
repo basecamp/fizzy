@@ -9,7 +9,7 @@ class SessionsController < ApplicationController
 
   def new
     @authentication_options = passkey_authentication_options
-    @email_address = Oauth.login_hint(params[:login_hint])
+    @email_address = Oauth.login_hint(flash[:login_hint])
   end
 
   def create

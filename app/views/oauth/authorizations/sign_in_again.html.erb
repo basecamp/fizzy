@@ -9,11 +9,17 @@
 <% content_for :header do %>
   <h1 class="header__title">Sign in again to connect this app</h1>
 
+  <%# A hint naming someone else is said as the app's, as consent says it %>
   <div class="oauth-consent__identity oauth-consent__identity--switch flex flex-column align-center gap-half">
     <p class="margin-none" role="note">
-      This app asked you to sign in again<% if @login_hint %> as <strong><%= @login_hint %></strong><% end %>.
-      You&rsquo;re signed in as <strong><%= Current.identity.email_address %></strong>.
+      <% if @login_hint && !@login_hint.casecmp?(Current.identity.email_address) %>
+        This app asked you to sign in again, and to connect <strong><bdi><%= @login_hint %></bdi></strong>.
+      <% else %>
+        This app asked you to sign in again.
+      <% end %>
+      You&rsquo;re signed in as <strong><bdi><%= Current.identity.email_address %></bdi></strong>.
     </p>
+    <p class="txt-small txt-subtle margin-none">Signing in again signs this browser out of Fizzy first.</p>
   </div>
 <% end %>
 

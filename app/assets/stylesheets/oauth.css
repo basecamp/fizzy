@@ -35,9 +35,11 @@
     }
   }
 
-  /* "Sign in as …" names an address up to 254 characters long, so the switch
-     wraps within the header rather than running past a narrow screen */
-  .oauth-consent__identity--switch {
+  /* "Authorize as …" names an address up to 254 characters long, so it wraps
+     within the panel rather than running past a narrow screen, as the switch
+     beside the addresses in the header does */
+  .oauth-consent__identity--switch,
+  .oauth-consent__actions {
     form,
     button {
       max-inline-size: 100%;

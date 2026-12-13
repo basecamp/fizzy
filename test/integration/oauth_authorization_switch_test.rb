@@ -83,7 +83,7 @@ class OauthAuthorizationSwitchTest < ActionDispatch::IntegrationTest
     end
 
     assert_response :bad_request
-    assert_select "p", text: /too long to pick up again/
+    assert_select "p", text: Oauth::AuthorizationsController::UNRESUMABLE_MESSAGE
     assert cookies[:session_token].present?
     assert_nil session[:return_to_after_authenticating]
   end

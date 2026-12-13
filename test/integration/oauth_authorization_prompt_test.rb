@@ -6,6 +6,8 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
 
   METADATA_URL = "https://tools.example.com/client.json"
   METADATA_CALLBACK = "http://127.0.0.1:9999/callback"
+  MCP_RESOURCE = "https://mcp.example.com/mcp"
+  CODE_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 
   setup do
     @client = oauth_clients(:mcp_client)
@@ -22,18 +24,20 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
     assert_select ".oauth-consent__actions button.btn--link", text: "Authorize"
   end
 
-  test "a login_hint naming someone else says so and puts switching to them first" do
+  test "a login_hint naming someone else says so as the app's word and puts switching first, never on a button" do
     sign_in_as :david
 
     get_consent login_hint: "kevin@37signals.com"
 
     assert_response :success
     assert_select ".oauth-consent__identity [role=note]", text: "This app asked to connect kevin@37signals.com. You’re signed in as david@37signals.com."
+    assert_select ".oauth-consent__identity [role=note] bdi", text: "kevin@37signals.com"
     assert_select "form[action=?]", oauth_authorization_switch_path(script_name: nil) do
-      assert_select "button.btn--link", text: "Sign in as kevin@37signals.com"
+      assert_select "button.btn--link", text: "Use a different account"
       assert_select "input[name=login_hint][value=?]", "kevin@37signals.com"
     end
-    assert_select ".oauth-consent__actions button.btn--outline", text: "Authorize"
+    assert_select "button", text: /kevin@37signals\.com/, count: 0
+    assert_select ".oauth-consent__actions button.btn--outline", text: "Authorize as david@37signals.com"
   end
 
   test "Authorize still connects whoever is signed in when the hint names someone else" do
@@ -49,13 +53,24 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
   test "a hint that isn't a plausible address is ignored" do
     sign_in_as :david
 
-    [ "not an address", "<script>@x", "#{"a" * 250}@x.co", [ "kevin@37signals.com" ], { "a" => "b" } ].each do |hint|
+    [ "not an address", "<script>@x", "#{"a" * 250}@x.co", "#{"a" * 65}@example.com", "kevin@37signals",
+      "Click.Authorize.below@fizzy", "kevin\u00A0@37signals.com", "kevin@37signals.com\u2028", "kevin@37signals.com\n",
+      "ke vin@37signals.com", "kévin@37signals.com", [ "kevin@37signals.com" ], { "a" => "b" } ].each do |hint|
       get_consent login_hint: hint
 
       assert_response :success
       assert_select ".oauth-consent__identity [role=note]", count: 0
       assert_select "input[name=login_hint]", count: 0
     end
+  end
+
+  test "a hint with the longest local part SMTP delivers to is used" do
+    sign_in_as :david
+
+    get_consent login_hint: "#{"a" * 64}@example.com"
+
+    assert_response :success
+    assert_select ".oauth-consent__identity [role=note] bdi", text: "#{"a" * 64}@example.com"
   end
 
   test "a hint is escaped wherever it's shown" do
@@ -70,10 +85,11 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
 
   test "switching carries the hint, which fills in sign-in, and the resumed request keeps it" do
     sign_in_as :david
+    get_consent login_hint: "kevin@37signals.com"
 
-    post_switch authorization_params(login_hint: "kevin@37signals.com")
+    submit_form switch_form
 
-    assert_redirected_to_sign_in login_hint: "kevin@37signals.com"
+    assert_redirected_to_sign_in
     assert_equal new_oauth_authorization_url(script_name: nil, **authorization_params, login_hint: "kevin@37signals.com"),
       session[:return_to_after_authenticating]
 
@@ -81,15 +97,29 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
     assert_select "input[name=email_address][value=?]", "kevin@37signals.com"
   end
 
-  test "with nobody signed in, sign-in starts with the hinted address" do
-    get_consent login_hint: "kevin@37signals.com"
+  test "switching away from the address the app hinted at doesn't fill it back in" do
+    sign_in_as :david
+    get_consent login_hint: "david@37signals.com"
 
-    assert_redirected_to_sign_in login_hint: "kevin@37signals.com"
-    assert_includes session[:return_to_after_authenticating], "login_hint=kevin%4037signals.com"
+    submit_form switch_form
+
+    assert_redirected_to_sign_in
+    untenanted { get response.location }
+    assert_select "input[name=email_address]:not([value])"
   end
 
-  test "sign-in ignores a hint that isn't a plausible address" do
-    untenanted { get new_session_path, params: { login_hint: "not an address" } }
+  test "with nobody signed in, sign-in starts with the hinted address, which stays out of the sign-in URL" do
+    get_consent login_hint: "kevin@37signals.com"
+
+    assert_redirected_to_sign_in
+    assert_includes session[:return_to_after_authenticating], "login_hint=kevin%4037signals.com"
+
+    untenanted { get response.location }
+    assert_select "input[name=email_address][value=?]", "kevin@37signals.com"
+  end
+
+  test "sign-in takes no address from its own URL" do
+    untenanted { get new_session_path, params: { login_hint: "kevin@37signals.com" } }
 
     assert_response :success
     assert_select "input[name=email_address]:not([value])"
@@ -111,21 +141,53 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
     assert_select "form[action=?] button[name=error][value=access_denied]", oauth_authorization_path(script_name: nil), text: "Deny"
   end
 
-  test "after signing in again, the request resumes at consent and doesn't ask again" do
+  test "after signing in again on the rendered page, the request resumes at consent with all it sent, and doesn't ask again" do
     sign_in_as :david
-    get_consent prompt: "login consent", login_hint: "kevin@37signals.com"
-    post_switch authorization_params(login_hint: "kevin@37signals.com")
+    get_consent prompt: "login consent", login_hint: "kevin@37signals.com", state: "s t&a=te"
 
-    assert_redirected_to_sign_in login_hint: "kevin@37signals.com"
+    submit_form switch_form
+    assert_redirected_to_sign_in
     assert_not cookies[:session_token].present?
+    untenanted { get response.location }
+    assert_select "input[name=email_address][value=?]", "kevin@37signals.com"
 
     sign_in_as :kevin
-    assert_not_includes response.location, "prompt"
+    resumed = Rack::Utils.parse_query(URI.parse(response.location).query)
+    assert_equal authorization_params(state: "s t&a=te", login_hint: "kevin@37signals.com").stringify_keys, resumed
 
     get response.location
     assert_response :success
     assert_select "h1", text: "Connect this app to Fizzy?"
     assert_select ".oauth-consent__identity strong", text: identities(:kevin).email_address
+
+    submit_form consent_form, button: "Authorize"
+    callback = Rack::Utils.parse_query(URI.parse(response.location).query)
+    assert_equal "s t&a=te", callback["state"]
+    assert_equal identities(:kevin).id, Oauth::AuthorizationCode.parse(callback["code"]).identity_id
+
+    redeem callback["code"]
+    assert_response :success
+    assert_equal "read", response.parsed_body["scope"]
+  end
+
+  test "Sign in again tells whoever is signed in it signs this browser out, and says a hint as the app's" do
+    sign_in_as :david
+
+    get_consent prompt: "login", login_hint: "kevin@37signals.com"
+
+    assert_select "[role=note]", text: /\AThis app asked you to sign in again, and to connect kevin@37signals\.com\.\s+You’re signed in as david@37signals\.com\.\z/
+    assert_select "p", text: "Signing in again signs this browser out of Fizzy first."
+    assert_select "button", text: /kevin@37signals\.com/, count: 0
+  end
+
+  test "Deny on Sign in again tells the app no" do
+    sign_in_as :david
+    get_consent prompt: "login"
+
+    submit_form deny_form, button: "Deny"
+
+    assert_error_redirect "access_denied"
+    assert cookies[:session_token].present?
   end
 
   test "prompt=login with nobody signed in goes to sign-in once, then on to consent" do
@@ -155,8 +217,107 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
     get_consent prompt: "login", state: "x" * 2048
 
     assert_response :bad_request
-    assert_select "p", text: /too long to pick up again/
+    assert_select "p", text: Oauth::AuthorizationsController::UNRESUMABLE_MESSAGE
+    assert_select "p", text: /sign out/i, count: 0
     assert cookies[:session_token].present?
+  end
+
+  test "a request is measured as the switch carries it, so what fits is offered and what's offered fits" do
+    sign_in_as :david
+    # Naming Fizzy's own API is the same as naming no resource, so the switch doesn't carry it
+    sized = authorization_params(state: "x" * (2000 - "http://www.example.com/oauth/authorization/new?#{authorization_params(state: "").to_query}".bytesize))
+
+    get_consent **sized, resource: "http://www.example.com/", prompt: "login"
+    assert_response :success
+    submit_form switch_form
+    assert_redirected_to_sign_in
+    assert_equal 2000, session[:return_to_after_authenticating].bytesize
+
+    sign_in_as :david
+    get_consent **sized, state: "#{sized[:state]}x", prompt: "login"
+    assert_response :bad_request
+    assert_select "p", text: Oauth::AuthorizationsController::UNRESUMABLE_MESSAGE
+  end
+
+  test "with nobody signed in, prompt=login on a request too long to resume is refused before sign-in, and an earlier unfinished request is dropped" do
+    get_consent state: "earlier"
+    assert_includes session[:return_to_after_authenticating], "state=earlier"
+
+    get_consent prompt: "login", state: "x" * 2048
+
+    assert_response :bad_request
+    assert_select "p", text: Oauth::AuthorizationsController::UNRESUMABLE_MESSAGE
+    assert_nil session[:return_to_after_authenticating]
+  end
+
+  test "with nobody signed in, an ordinary request too long to resume still goes to sign-in, without an earlier one in its place" do
+    get_consent state: "earlier"
+
+    get_consent state: "x" * 2048
+
+    assert_redirected_to_sign_in
+    assert_nil session[:return_to_after_authenticating]
+  end
+
+  test "someone sent to sign in by an app who signs up instead goes on to connect it" do
+    get_consent login_hint: "newcomer@example.com"
+    saved = session[:return_to_after_authenticating]
+
+    untenanted do
+      post session_path, params: { email_address: "newcomer@example.com" }
+      post session_magic_link_url, params: { code: Identity.find_by!(email_address: "newcomer@example.com").magic_links.last.code }
+      assert_redirected_to new_signup_completion_path
+
+      post signup_completion_path, params: { signup: { full_name: "New Comer" } }
+    end
+
+    assert_equal saved, response.location
+    assert_nil session[:return_to_after_authenticating]
+    assert_nil flash[:welcome_letter]
+  end
+
+  test "a consent page approved after someone else signed in in another tab connects nobody, and is shown again" do
+    sign_in_as :david
+    get_consent login_hint: "kevin@37signals.com"
+    davids_page = consent_form
+
+    submit_form switch_form
+    sign_in_as :kevin
+
+    submit_form davids_page, button: "Authorize as david@37signals.com"
+
+    assert_response :see_other
+    assert_equal new_oauth_authorization_url(script_name: nil, **authorization_params, login_hint: "kevin@37signals.com"), response.location
+
+    get response.location
+    assert_select "[role=alert]", text: /Someone else signed in to Fizzy in this browser/
+    assert_select ".oauth-consent__identity strong", text: identities(:kevin).email_address
+
+    submit_form consent_form, button: "Authorize"
+    code = Rack::Utils.parse_query(URI.parse(response.location).query)["code"]
+    assert_equal identities(:kevin).id, Oauth::AuthorizationCode.parse(code).identity_id
+  end
+
+  test "someone in no account an MCP request could connect still gets the switch it leads with, and Deny, but not Authorize" do
+    with_mcp_resource do
+      sign_in_as Identity.create!(email_address: "nobody@example.com")
+
+      [ { login_hint: "kevin@37signals.com" }, { prompt: "select_account" } ].each do |leading|
+        get_consent resource: MCP_RESOURCE, **leading
+
+        assert_response :success
+        assert_select "[role=note]", text: /nobody@example\.com isn’t in any Fizzy account this app could connect to/
+        assert_select "form[action=?] button", oauth_authorization_switch_path(script_name: nil), text: "Use a different account"
+        assert_select ".oauth-consent__actions button", count: 1, text: "Deny"
+        assert_select "input[name=account_id]", count: 0
+
+        submit_form consent_form, button: "Deny"
+        assert_equal "access_denied", Rack::Utils.parse_query(URI.parse(response.location).query)["error"]
+      end
+
+      get_consent resource: MCP_RESOURCE
+      assert_equal "access_denied", Rack::Utils.parse_query(URI.parse(response.location).query)["error"]
+    end
   end
 
   test "prompt=consent changes nothing" do
@@ -177,7 +338,28 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_select ".oauth-consent__identity [role=note]", count: 0
     assert_select "form[action=?] button.btn--link", oauth_authorization_switch_path(script_name: nil), text: "Use a different account"
-    assert_select ".oauth-consent__actions button.btn--outline", text: "Authorize"
+    assert_select ".oauth-consent__actions button.btn--outline", text: "Authorize as david@37signals.com"
+  end
+
+  test "prompt=select_account survives signing in, and only login is dropped" do
+    get_consent prompt: "select_account login"
+
+    assert_redirected_to_sign_in
+    assert_match(/[?&]prompt=select_account\z/, session[:return_to_after_authenticating])
+
+    sign_in_as :kevin
+    get response.location
+    assert_response :success
+    assert_select "form[action=?] button.btn--link", oauth_authorization_switch_path(script_name: nil), text: "Use a different account"
+  end
+
+  test "prompt=select_account is answered by switching, so the resumed request doesn't ask again" do
+    sign_in_as :david
+    get_consent prompt: "select_account"
+
+    submit_form switch_form
+
+    assert_not_includes session[:return_to_after_authenticating], "prompt"
   end
 
   test "prompt=none with someone signed in is answered interaction_required" do
@@ -204,6 +386,17 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
   end
 
+  test "prompt=none with someone signed in, to a redirect nobody vetted, says why on Fizzy" do
+    client = Oauth::Client.create! name: "Connector", dynamically_registered: true, redirect_uris: %w[ https://connector.example.com/callback ]
+    sign_in_as :david
+
+    get_consent prompt: "none", client_id: client.client_id, redirect_uri: "https://connector.example.com/callback"
+
+    assert_response :bad_request
+    assert_select "[data-oauth-error=?]", "interaction_required"
+    assert_select "p", text: OauthHelper::OAUTH_ERROR_MESSAGES["interaction_required"]
+  end
+
   test "prompt=none to a redirect nobody vetted is answered on Fizzy, not sent there" do
     client = Oauth::Client.create! name: "Connector", dynamically_registered: true, redirect_uris: %w[ https://connector.example.com/callback ]
 
@@ -224,9 +417,10 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
     assert_select "p", text: Oauth::AuthorizationsController::UNKNOWN_CLIENT_MESSAGE
   end
 
-  test "prompt=none with nobody signed in finds a stored metadata document client, without fetching it again" do
+  test "prompt=none with nobody signed in finds a stored metadata document client, without fetching it again, even past its expiry" do
     stub = stub_metadata_document
     provision_metadata_document_client
+    Oauth::Client.find_presented(METADATA_URL).update!(metadata_expires_at: 1.minute.ago)
     stub_request(:get, METADATA_URL).to_raise("fetched again")
 
     get_consent prompt: "none", client_id: METADATA_URL, redirect_uri: METADATA_CALLBACK
@@ -284,6 +478,65 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
     assert_nil session[:return_to_after_authenticating]
   end
 
+  test "a malformed prompt with nobody signed in never fetches a client's metadata document" do
+    stub = stub_metadata_document
+
+    get_consent prompt: [ "login" ], client_id: METADATA_URL, redirect_uri: METADATA_CALLBACK
+    untenanted { get "#{new_oauth_authorization_path}?#{authorization_params(client_id: METADATA_URL, redirect_uri: METADATA_CALLBACK).to_query}&prompt=login&prompt=consent" }
+
+    assert_not_requested stub
+    assert_response :bad_request
+    assert_select "p", text: Oauth::AuthorizationsController::UNKNOWN_CLIENT_MESSAGE
+  end
+
+  test "a repeated prompt is refused, whichever comes first, a bare or encoded name included" do
+    sign_in_as :david
+
+    [ "prompt=none&prompt=login", "prompt=login&prompt=none", "prompt=login&prompt=consent", "prompt=none&prompt", "pr%6Fmpt=none&prompt=login" ].each do |prompts|
+      get_consent_with prompts
+
+      assert_error_redirect "invalid_request"
+      assert_equal "prompt must be a single string", Rack::Utils.parse_query(URI.parse(response.location).query)["error_description"]
+    end
+  end
+
+  test "a repeated prompt with nobody signed in is refused before sign-in" do
+    get_consent_with "prompt=login&prompt=none"
+
+    assert_error_redirect "invalid_request"
+    assert_nil session[:return_to_after_authenticating]
+  end
+
+  test "a repeated prompt is the authorization endpoint's to refuse, not the token endpoint's" do
+    untenanted do
+      post oauth_token_path, params: "grant_type=authorization_code&client_id=#{@client.client_id}&code=nonsense&code_verifier=#{CODE_VERIFIER}&#{{ redirect_uri: @client.redirect_uris.first }.to_query}&prompt=a&prompt=b",
+        headers: { "CONTENT_TYPE" => "application/x-www-form-urlencoded" }
+    end
+
+    assert_equal "invalid_grant", response.parsed_body["error"], response.parsed_body["error_description"]
+  end
+
+  test "the hinted address stays out of the logs, raw and encoded" do
+    log = StringIO.new
+    logger = ActiveSupport::Logger.new(log)
+    Rails.logger.broadcast_to logger
+
+    get_consent login_hint: "kevin@37signals.com"
+    sign_in_as :david
+    get_consent login_hint: "kevin@37signals.com"
+    submit_form switch_form
+    sign_in_as :david
+    get_consent login_hint: "kevin@37signals.com"
+    submit_form consent_form, button: "Authorize as david@37signals.com"
+
+    assert_match %r{Started GET "/oauth/authorization/new\?.*login_hint=\[FILTERED\]}, log.string
+    assert_match %r{"login_hint" ?=> ?"\[FILTERED\]"}, log.string
+    assert_not_includes log.string, "kevin@37signals.com"
+    assert_not_includes log.string, "kevin%4037signals.com"
+  ensure
+    Rails.logger.stop_broadcasting_to logger
+  end
+
   private
     def authorization_params(**overrides)
       {
@@ -301,8 +554,44 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
       untenanted { get new_oauth_authorization_path, params: authorization_params(**overrides) }
     end
 
-    def post_switch(params)
-      untenanted { post oauth_authorization_switch_path, params: params }
+    def get_consent_with(query)
+      untenanted { get "#{new_oauth_authorization_path}?#{authorization_params.to_query}&#{query}" }
+    end
+
+    def switch_form
+      css_select("form[action='#{oauth_authorization_switch_path(script_name: nil)}']").sole
+    end
+
+    def consent_form
+      css_select("form[action='#{oauth_authorization_path(script_name: nil)}']").sole
+    end
+    alias_method :deny_form, :consent_form
+
+    # Posts a form as a browser would from the page it was rendered on: its
+    # fields, and the pressed button's name and value.
+    def submit_form(form, button: nil)
+      fields = form.css("input[name]").select { |input| input["type"] != "radio" || input["checked"] }.map { |input| [ input["name"], input["value"].to_s ] }
+
+      if button
+        pressed = form.css("button").find { |candidate| candidate.text.squish == button } || flunk("No #{button} button")
+        fields << [ pressed["name"], pressed["value"].to_s ] if pressed["name"]
+      end
+
+      untenanted { post form["action"], params: fields.to_h }
+    end
+
+    def redeem(code)
+      untenanted do
+        post oauth_token_path, params: { grant_type: "authorization_code", client_id: @client.client_id, code: code,
+          redirect_uri: @client.redirect_uris.first, code_verifier: CODE_VERIFIER }, as: :json
+      end
+    end
+
+    def with_mcp_resource
+      previous, Rails.application.config.x.oauth.mcp_resources = Rails.application.config.x.oauth.mcp_resources, [ MCP_RESOURCE ]
+      yield
+    ensure
+      Rails.application.config.x.oauth.mcp_resources = previous
     end
 
     def stub_metadata_document

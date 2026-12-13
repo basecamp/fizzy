@@ -7,10 +7,9 @@ class Oauth::AuthorizationsController < Oauth::BaseController
   LOOKUP_PARAMETERS = %w[ client_id redirect_uri ]
   UNKNOWN_CLIENT_MESSAGE = "Fizzy doesn't recognize this app. It may have been removed since you started. Start again from the app."
   GRANT_CAP_MESSAGE = "You've connected as many apps from developers Fizzy doesn't know as it allows. Disconnect one in Connected apps to connect another."
-  # The parameters a request is rebuilt from to resume it after someone signs
-  # in (resume_url), its login_hint aside, which is carried only when plausible.
-  RESUMED_PARAMS = %i[ client_id redirect_uri response_type scope state code_challenge code_challenge_method resource ]
-  UNRESUMABLE_MESSAGE = "This request is too long to pick up again after switching. Sign out, sign in as the right person, then connect from the app again."
+  # Signing out and back in again wouldn't help, so the person isn't told to:
+  # the same request would be refused the same way.
+  UNRESUMABLE_MESSAGE = "This app's request is too long for Fizzy to pick up again after you sign in. The app needs to start a shorter one."
 
   # The sign-in pages' layout: the Fizzy logo heads every page, with no account
   # menu, since authorizing happens outside any one account.
@@ -50,14 +49,15 @@ class Oauth::AuthorizationsController < Oauth::BaseController
   before_action :validate_scope, unless: :denial?
   before_action :validate_state
   before_action :set_audience
+  before_action :set_authorization_request
   before_action :answer_prompt, only: :new
+  before_action :require_consent_as_shown, only: :create, unless: :denial?
   before_action :set_accounts, if: :audienced?, unless: :denial?
   before_action :set_account, if: :audienced?, unless: :denial?, only: :create
 
   def new
-    set_authorization_request
-    @signed_in_as_someone_else = @login_hint.present? && !@login_hint.casecmp?(Current.identity.email_address)
-    @switch_first = @signed_in_as_someone_else || prompt_values.include?("select_account")
+    @signed_in_as_someone_else = signed_in_as_someone_else?
+    @switch_first = switch_first?
 
     record_consent "shown"
   end
@@ -98,6 +98,26 @@ class Oauth::AuthorizationsController < Oauth::BaseController
       @login_hint = login_hint
     end
 
+    # The request as its checks left it: what the switch's form carries, and
+    # what resume_url rebuilds the request from. One set for both, so the
+    # length checked before "Sign in again" is offered is the length the
+    # switch keeps.
+    def authorization_request_params
+      { client_id: @client.client_id, redirect_uri: @redirect_uri, response_type: "code", scope: @scope, state: @state,
+        code_challenge: @code_challenge, code_challenge_method: "S256", resource: @resource, login_hint: @login_hint }.compact
+    end
+    helper_method :authorization_request_params
+
+    # The hint is only the app's word, so it changes what consent leads with,
+    # never who is connected.
+    def signed_in_as_someone_else?
+      login_hint.present? && !login_hint.casecmp?(Current.identity.email_address)
+    end
+
+    def switch_first?
+      signed_in_as_someone_else? || prompt_values.include?("select_account")
+    end
+
     def record_consent(outcome)
       Oauth::Audit.record "consent.#{outcome}", client: @client, identity_id: Current.identity.id, actor: "user"
     end
@@ -132,22 +152,40 @@ class Oauth::AuthorizationsController < Oauth::BaseController
     # Runs before authentication, so a person already signed in is told apart
     # by their session cookie. The URL goes into the cookie-stored session,
     # which overflows (a 500) past 4KB once encrypted, so a request too long to
-    # keep isn't kept: the person signs in and starts again from the app.
+    # keep isn't kept: the person signs in and starts again from the app. Nor is
+    # one saved earlier and never finished, which signing in would otherwise
+    # pick up in this one's place. A request that asks for sign-in (prompt=login)
+    # is refused here instead, before anyone signs in for nothing.
     #
-    # The URL is kept without its prompt: signing in answers it, so the request
-    # resumed afterwards doesn't send the person to sign in again.
+    # The URL is kept without prompt=login: signing in answers it, so the
+    # request resumed afterwards doesn't send the person to sign in again. Any
+    # other prompt, select_account among them, is kept.
     def save_oauth_return_url
-      if request.get? && !find_session_by_cookie && (return_to = url_without_prompt).bytesize <= RETURN_URL_MAXIMUM_LENGTH
-        session[:return_to_after_authenticating] = return_to
+      if request.get? && !find_session_by_cookie
+        if (return_to = url_without_prompt_login).bytesize <= RETURN_URL_MAXIMUM_LENGTH
+          session[:return_to_after_authenticating] = return_to
+        else
+          session.delete(:return_to_after_authenticating)
+          refuse_unresumable_request if prompt_values.include?("login")
+        end
       end
     end
 
-    # Pairs are dropped from the query as sent, never reparsed, so the rest of
-    # the URL is kept byte for byte, even bytes URI.parse would refuse.
-    def url_without_prompt
-      if request.query_parameters.key?("prompt")
-        query = request.query_string.split("&").reject { |pair| CGI.unescape(pair.split("=", 2).first.to_s) == "prompt" }.join("&")
-        [ request.url.split("?", 2).first, query.presence ].compact.join("?")
+    # Only the prompt pair is rewritten, never the query reparsed, so the rest
+    # of the URL is kept byte for byte, even bytes URI.parse would refuse. A
+    # request with a repeated prompt never gets here (silent_request?).
+    def url_without_prompt_login
+      if prompt_values.include?("login")
+        query = request.query_string.split("&").filter_map do |pair|
+          if CGI.unescape(pair.split("=", 2).first.to_s) == "prompt"
+            remaining = prompt_values - [ "login" ]
+            "prompt=#{CGI.escape(remaining.join(" "))}" if remaining.any?
+          else
+            pair
+          end
+        end
+
+        [ request.url.split("?", 2).first, query.join("&").presence ].compact.join("?")
       else
         request.url
       end
@@ -176,9 +214,11 @@ class Oauth::AuthorizationsController < Oauth::BaseController
       Oauth.login_hint(params[:login_hint])
     end
 
-    # Sign-in starts with the address a client hinted at filled in.
-    def login_url
-      main_app.new_session_path(script_name: nil, **{ login_hint: login_hint }.compact)
+    # Sign-in starts with the address a client hinted at filled in. It goes by
+    # flash, not in the sign-in URL, so no access log or browser history keeps it.
+    def redirect_to_login_url
+      flash[:login_hint] = login_hint if login_hint
+      super
     end
 
     # client_id is a single string by now (require_single_valued_parameters).
@@ -221,10 +261,6 @@ class Oauth::AuthorizationsController < Oauth::BaseController
       end
     end
 
-    def stored_metadata_document_client
-      Oauth::Client.find_presented(params[:client_id]).then { |client| client if client&.metadata_document? }
-    end
-
     def persist_metadata_document?
       request.post?
     end
@@ -234,7 +270,7 @@ class Oauth::AuthorizationsController < Oauth::BaseController
     # Otherwise (no row, or a stale one the consent screen saw past) the
     # document is read again, without persisting it.
     def metadata_document_client_for_denial
-      row = stored_metadata_document_client
+      row = Oauth::Client.find_presented(params[:client_id]).then { |client| client if client&.metadata_document? }
 
       if (row.nil? || !row.allows_redirect?(params[:redirect_uri])) && Oauth::Availability.metadata_documents_enabled?(params[:client_id])
         Oauth::ClientMetadata::Resolver.resolve_for_read(params[:client_id], requester: Current.identity, consenting: false).client || row
@@ -351,7 +387,6 @@ class Oauth::AuthorizationsController < Oauth::BaseController
     # come from any site, so this asks for a click that posts to the switch.
     def ask_to_sign_in_again
       if resumable?
-        set_authorization_request
         render :sign_in_again
       else
         refuse_unresumable_request
@@ -362,7 +397,7 @@ class Oauth::AuthorizationsController < Oauth::BaseController
     # so the only place it can return anyone to is consent for this request.
     # It carries no prompt: whoever signs in has answered it.
     def resume_url
-      new_oauth_authorization_url(script_name: nil, **params.permit(*RESUMED_PARAMS).to_h.symbolize_keys, **{ login_hint: login_hint }.compact)
+      new_oauth_authorization_url(script_name: nil, **authorization_request_params)
     end
 
     # A request too long to keep in the session can't be resumed, so the
@@ -379,13 +414,29 @@ class Oauth::AuthorizationsController < Oauth::BaseController
       @audience.present?
     end
 
+    # A consent page names who it was shown to, and is approved only by them.
+    # Two tabs share one sign-in, so switching in one leaves the other's page
+    # showing someone no longer signed in: approving it would connect whoever
+    # is signed in now, unseen. It's shown again for them instead, and nothing
+    # is issued. The submitted identity is only compared, never used to choose
+    # who is connected. A bearer token has no page, so only a browser session
+    # is checked.
+    def require_consent_as_shown
+      if Current.session && params.key?(:identity_id) && params[:identity_id] != Current.identity.id
+        flash[:consent_identity_changed] = true
+        redirect_to new_oauth_authorization_url(script_name: nil, **authorization_request_params), status: :see_other
+      end
+    end
+
     # An audienced grant reaches one account, which the person picks at consent
-    # from the active accounts they belong to.
+    # from the active accounts they belong to. With none, consent that leads
+    # with switching is still shown, without Authorize, so someone signed in as
+    # the wrong person can get to the right one.
     def set_accounts
       unless performed?
         @accounts = Current.identity.users_with_active_accounts.map(&:account).sort_by { |account| account.name.to_s.downcase }
 
-        if @accounts.empty?
+        if @accounts.empty? && !(action_name == "new" && switch_first?)
           redirect_with_error "access_denied", "You have no account to connect",
             message: "You aren't in any Fizzy account this app could connect to."
         end
@@ -489,6 +540,24 @@ class Oauth::AuthorizationsController < Oauth::BaseController
       if !performed? && malformed.any?
         redirect_with_error "invalid_request", malformed_parameters_description(malformed)
       end
+    end
+
+    # Rack keeps only the last of a repeated key, so prompt=none&prompt=login
+    # reaches params as login alone, and prompt=none&prompt as no prompt at
+    # all. Repeats are counted in the request as sent, as resource's are
+    # (Oauth::BaseController#single_resource?), and refused like any prompt
+    # that isn't one string. Only this endpoint reads prompt, so only it counts.
+    def malformed_parameter_names
+      if repeated_prompt?
+        super | [ "prompt" ]
+      else
+        super
+      end
+    end
+
+    def repeated_prompt?
+      body = request.raw_post if request.post? && request.content_mime_type == Mime[:url_encoded_form]
+      encoded_parameter_count(request.query_string, "prompt") + encoded_parameter_count(body, "prompt") > 1
     end
 
     def build_redirect_uri(base, **query_params)
