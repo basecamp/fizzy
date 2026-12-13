@@ -1,7 +1,8 @@
 importScripts("<%= javascript_url("turbo-offline-umd.min") %>")
 
 // Turbo Offline tests a regular expression against the whole URL, query string included, so
-// /cards/new?x=1 would slip past /new$. These test the path alone. Turbo Offline also caches
+// /cards/new?x=1 would slip past /new$, and a query value like state=/assets/app-0a.js would
+// match the asset rule. Every rule here tests the path alone. Turbo Offline also caches
 // any 200 by its URL, Cache-Control: no-store or not, so no rule takes pages that carry an
 // OAuth request or sign someone in: with no rule, the browser fetches them as it would
 // without a worker, and nothing keeps them.
@@ -27,7 +28,7 @@ TurboOffline.addRule({
 })
 
 TurboOffline.addRule({
-  match: /\/assets\/.+[-\.][0-9a-f]+\.(js|css|svg|png|jpg|webp|woff2?|ico)$/,
+  match: pathMatches(/\/assets\/.+[-\.][0-9a-f]+\.(js|css|svg|png|jpg|webp|woff2?|ico)$/),
   handler: TurboOffline.handlers.cacheFirst({
     cacheName: "assets",
     maxAge: 60 * 60 * 24 * 7,
@@ -36,7 +37,7 @@ TurboOffline.addRule({
 })
 
 TurboOffline.addRule({
-  match: /\/(boards|cards|users)\//,
+  match: pathMatches(/\/(boards|cards|users)\//),
   except: UNCACHED_PAGES,
   handler: TurboOffline.handlers.networkFirst({
     cacheName: "main",
@@ -47,7 +48,7 @@ TurboOffline.addRule({
 })
 
 TurboOffline.addRule({
-  match: /\/rails\/active_storage\//,
+  match: pathMatches(/\/rails\/active_storage\//),
   handler: TurboOffline.handlers.networkFirst({
     cacheName: "storage",
     maxAge: 60 * 60 * 24 * 7,

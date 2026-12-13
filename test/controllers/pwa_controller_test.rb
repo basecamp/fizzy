@@ -36,7 +36,7 @@ class PwaControllerTest < ActionDispatch::IntegrationTest
     assert_includes response.body, "pattern.test(new URL(request.url).pathname)"
     assert_includes response.body, %(const SIGN_IN_AND_AUTHORIZATION = pathMatches(/^\\/(oauth|session|signup)(\\/|$)/))
     assert_equal 2, response.body.scan("except: anyOf(SIGN_IN_AND_AUTHORIZATION").size
-    assert_no_match %r{except: /}, response.body
+    assert_no_match %r{(except|match): /}, response.body
   end
 
   private
