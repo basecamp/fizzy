@@ -47,6 +47,18 @@ class Oauth::ClientMetadata::FetcherTest < ActiveSupport::TestCase
     end
   end
 
+  test "refuses a network the deployment denies, and still the special-purpose ranges" do
+    with_outbound_policy Surfguard::Policy.default.deny("93.184.215.0/24") do
+      { "93.184.215.14" => "deployment-denied", "192.52.193.1" => "AMT" }.each do |address, range|
+        stub_dns_resolution(address)
+        stub = stub_request(:get, URL)
+
+        assert_equal :blocked_address, @fetcher.fetch(URL).outcome, range
+        assert_not_requested stub
+      end
+    end
+  end
+
   test "refuses a host whose answers mix public and blocked addresses" do
     stub_dns_resolution(PUBLIC_IP, "10.0.0.5")
     stub = stub_request(:get, URL)

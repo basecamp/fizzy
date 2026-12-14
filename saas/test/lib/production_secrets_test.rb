@@ -3,11 +3,11 @@ require "erb"
 require "kamal"
 
 # Production's secrets reach a container through three lists that nothing else keeps in step:
-# the env.secret names in deploy.production.yml, the assignments in .kamal/secrets.production,
-# and the names that file's one `kamal secrets fetch` asks for. A name missing from the first
+# the env.secret names in deploy.production.yml, the assignments in .kamal/secrets-common and
+# .kamal/secrets.production, and the names secrets.production's one `kamal secrets fetch` asks for. A name missing from the first
 # leaves the app reading nil; one missing from either of the others fails the deploy.
 class ProductionSecretsTest < ActiveSupport::TestCase
-  SECRETS_FILE = Rails.root.join("saas/.kamal/secrets.production")
+  SECRETS_FILES = %w[ secrets-common secrets.production ].map { Rails.root.join("saas/.kamal", it) }
 
   test "production delivers every variable reviewer sign-in reads" do
     %w[ FIZZY_REVIEWER_SIGN_IN_EMAIL FIZZY_REVIEWER_SIGN_IN_CODE_DIGEST FIZZY_REVIEWER_SIGN_IN_CODES ].each do |name|
@@ -17,7 +17,7 @@ class ProductionSecretsTest < ActiveSupport::TestCase
 
   test "every secret production's containers read is assigned, and every extracted one is fetched" do
     secret_keys.each do |key|
-      assert assignments.key?(key), "#{key} isn't assigned in #{SECRETS_FILE.basename}"
+      assert assignments.key?(key), "#{key} isn't assigned in #{SECRETS_FILES.map(&:basename).join(" or ")}"
 
       if extracted = assignments[key][/\A\$\(kamal secrets extract (\S+) \$SECRETS\)\z/, 1]
         assert_includes fetched, extracted, "#{key} is extracted but not fetched"
@@ -38,7 +38,7 @@ class ProductionSecretsTest < ActiveSupport::TestCase
     end
 
     def assignments
-      @assignments ||= SECRETS_FILE.readlines(chomp: true).filter_map { it.match(/\A(\w+)=(.*)\z/)&.captures }.to_h
+      @assignments ||= SECRETS_FILES.flat_map { it.readlines(chomp: true) }.filter_map { it.match(/\A(\w+)=(.*)\z/)&.captures }.to_h
     end
 
     # The fetched names, without the section each is read from.

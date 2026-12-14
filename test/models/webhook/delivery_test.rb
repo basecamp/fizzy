@@ -509,6 +509,26 @@ class Webhook::DeliveryTest < ActiveSupport::TestCase
     assert_not delivery.succeeded?
   end
 
+  test "blocks a host that resolves to a network the deployment denies" do
+    webhook = Webhook.create!(
+      board: boards(:writebook),
+      name: "Denied Network",
+      url: "https://ours.example/webhook"
+    )
+    event = events(:layout_commented)
+    delivery = Webhook::Delivery.create!(webhook: webhook, event: event)
+
+    with_outbound_policy Surfguard::Policy.default.deny("93.184.215.0/24") do
+      stub_dns_resolution("93.184.215.14")
+
+      delivery.deliver
+    end
+
+    assert_equal "completed", delivery.state
+    assert_equal "private_uri", delivery.response[:error]
+    assert_not delivery.succeeded?
+  end
+
   test "reports a DNS resolution failure as a lookup failure, not a blocked address" do
     webhook = Webhook.create!(
       board: boards(:writebook),

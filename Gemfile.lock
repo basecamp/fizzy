@@ -1,8 +1,8 @@
 GIT
   remote: https://github.com/basecamp/surfguard
-  revision: e591aedeb3885be9d34f8d23567f370133f273a3
+  revision: 820a91f9d52c94881948f120eba2c7770a1b611d
   specs:
-    surfguard (0.2.0)
+    surfguard (0.3.0)
 
 GIT
   remote: https://github.com/basecamp/useragent
@@ -775,7 +775,7 @@ CHECKSUMS
   stimulus-rails (1.3.4) sha256=765676ffa1f33af64ce026d26b48e8ffb2e0b94e0f50e9119e11d6107d67cb06
   stringio (3.2.0) sha256=c37cb2e58b4ffbd33fe5cd948c05934af997b36e0b6ca6fdf43afa234cf222e1
   strscan (3.1.8) sha256=aae2db611a225559f21ffbb71765c9a4e60fd262534a9ea84f4f11c7f32f679e
-  surfguard (0.2.0)
+  surfguard (0.3.0)
   thor (1.5.0) sha256=e3a9e55fe857e44859ce104a84675ab6e8cd59c650a49106a05f55f136425e73
   thruster (0.1.28) sha256=62672bb4588f49fa764f2e70db108a978818f8976f97ec3fd932d67c9e6b5e39
   thruster (0.1.28-aarch64-linux) sha256=74cfaab322198dd31c30265e82f092c13f651f24c257025f9d4d89b3f1c7c477

@@ -107,7 +107,7 @@ class Webhook::Delivery < ApplicationRecord
 
     def resolved_ip
       return @resolved_ip if defined?(@resolved_ip)
-      @resolved_ip = Surfguard.resolve_public_ips(uri.host).first
+      @resolved_ip = Surfguard.resolve_public_ips(uri.host, policy: Rails.configuration.x.outbound_policy).first
     end
 
     def uri

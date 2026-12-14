@@ -37,6 +37,7 @@ env:
     MYSQL_SOLID_CABLE_HOST: fizzy-staging-mysql-primary
     MYSQL_SOLID_QUEUE_HOST: fizzy-staging-mysql-primary
   secret:
+    - SURFGUARD_DENIED_NETWORKS
     - RAILS_MASTER_KEY
     - MYSQL_ALTER_PASSWORD
     - MYSQL_ALTER_USER
