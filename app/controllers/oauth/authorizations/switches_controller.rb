@@ -1,38 +1,52 @@
-# "Use a different account?" on the consent screen. Signs the person out, then
-# brings whoever signs in next back to the same authorization request. The
-# request is rebuilt from its parameters once they have passed every check the
-# consent screen's did, never taken as a URL, so the only place this can return
-# anyone to is consent for that request. The account choice isn't carried: it
+# "Use a different account?" on the consent screen, and "Sign in again" for a
+# request that asks for prompt=login. Signs the person out, then brings whoever
+# signs in next back to the same authorization request. The request is rebuilt
+# from its parameters once they have passed every check the consent screen's
+# did, never taken as a URL, so the only place this can return anyone to is
+# consent for that request (resume_url). The account choice isn't carried: it
 # was the signed-out identity's, so the account check that guards granting
 # doesn't apply here. The resource is carried, so an audienced request comes
-# back as one, and its consent asks the new identity to pick an account.
+# back as one, and its consent asks the new identity to pick an account. A
+# plausible login_hint is carried too, and fills in sign-in from there
+# (SessionsController#new), unless it names the person switching away to
+# someone else.
 class Oauth::Authorizations::SwitchesController < Oauth::AuthorizationsController
-  AUTHORIZATION_PARAMS = %i[ client_id redirect_uri response_type scope state code_challenge code_challenge_method resource ]
-
   # Account eligibility belongs to the identity being signed out, so neither
   # account check applies; the request-level audience check still does.
-  skip_before_action :set_account, :set_accounts
+  skip_before_action :set_account, :set_accounts, :require_consent_as_shown
   before_action :require_browser_session
 
-
-  # A request too long to keep in the session can't be resumed, so the person
-  # stays signed in rather than signing out to nowhere.
+  # Measured as it will be saved: without the hint, when leaving the hinted
+  # address, which can bring a request back inside the limit.
   def create
-    return_to = new_oauth_authorization_url(script_name: nil, **authorization_params)
-
-    if return_to.bytesize <= RETURN_URL_MAXIMUM_LENGTH
+    if fits_in_session?(return_to = switch_resume_url)
       terminate_session
       reset_session
       session[:return_to_after_authenticating] = return_to
 
-      redirect_to_login_url
+      redirect_to login_url, allow_other_host: true
     else
-      render_error "invalid_request", "Authorization request too long to resume after switching",
-        message: "This request is too long to pick up again after switching. Sign out, sign in as the right person, then connect from the app again."
+      refuse_unresumable_request
     end
   end
 
   private
+    # Someone choosing another account is neither offered the address they're
+    # leaving at sign-in nor asked about it again at consent: leaving it
+    # answered the hint. Someone signing in again as themselves (Sign in again
+    # posts prompt=login) keeps it, and is offered it.
+    def switch_resume_url
+      if leaving_hinted_address?
+        new_oauth_authorization_url(script_name: nil, **authorization_request_params.except(:login_hint))
+      else
+        resume_url
+      end
+    end
+
+    def leaving_hinted_address?
+      !prompt_values.include?("login") && login_hint&.casecmp?(Current.identity.email_address)
+    end
+
     # Switching signs a browser out. A request authenticated by a bearer token
     # has no session to end, so it is refused rather than half-handled.
     def require_browser_session
@@ -46,9 +60,5 @@ class Oauth::Authorizations::SwitchesController < Oauth::AuthorizationsControlle
     # document client is only read here, never registered.
     def persist_metadata_document?
       false
-    end
-
-    def authorization_params
-      params.permit(*AUTHORIZATION_PARAMS).to_h.symbolize_keys
     end
 end

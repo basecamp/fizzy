@@ -27,11 +27,25 @@ class Signups::CompletionsController < ApplicationController
     def welcome_to_account
       respond_to do |format|
         format.html do
-          flash[:welcome_letter] = true
-          redirect_to landing_url(script_name: @signup.account.slug)
+          if return_to = pending_oauth_authorization_url
+            redirect_to return_to
+          else
+            flash[:welcome_letter] = true
+            redirect_to landing_url(script_name: @signup.account.slug)
+          end
         end
 
         format.json { head :created }
+      end
+    end
+
+    # Someone sent to sign in by an app, who signed up instead, goes on to
+    # connect it, as signing in would have taken them. Only an authorization
+    # request is picked up: anything else saved was a page in someone else's
+    # account.
+    def pending_oauth_authorization_url
+      if session[:return_to_after_authenticating].to_s.start_with?("#{new_oauth_authorization_url(script_name: nil)}?")
+        session.delete(:return_to_after_authenticating)
       end
     end
 

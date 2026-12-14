@@ -123,14 +123,14 @@ class Oauth::BaseController < ApplicationController
     end
 
     def raw_resource_count
-      encoded_resource_count(request.query_string) + body_resource_count
+      encoded_parameter_count(request.query_string, "resource") + body_resource_count
     end
 
     def body_resource_count
       if !request.request_parameters.key?("resource")
         0
       elsif request.content_mime_type == Mime[:url_encoded_form]
-        encoded_resource_count(request.raw_post)
+        encoded_parameter_count(request.raw_post, "resource")
       elsif request.content_mime_type == Mime[:json]
         JSON.parse(request.raw_post, allow_duplicate_key: false) && 1
       else
@@ -140,10 +140,20 @@ class Oauth::BaseController < ApplicationController
       2
     end
 
-    def encoded_resource_count(encoded)
-      URI.decode_www_form(encoded.to_s).count { |name, _| name == "resource" }
+    # How many times a name appears in a query string or form body as sent,
+    # bare names (resource, with no =) included. Only names are decoded, so a
+    # value Rack accepts but a strict decoder wouldn't (a raw non-ASCII byte,
+    # a stray %) can't make an unrelated parameter read as a repeat.
+    def encoded_parameter_count(encoded, name)
+      encoded.to_s.split("&").count { |pair| decoded_parameter_name(pair.split("=", 2).first) == name }
+    end
+
+    # A name that can't be decoded is one Rack refuses before any controller
+    # runs, so it's left as sent, which names nothing here.
+    def decoded_parameter_name(encoded)
+      URI.decode_www_form_component(encoded.to_s)
     rescue ArgumentError
-      2
+      encoded
     end
 
     def service_resource?(resource)

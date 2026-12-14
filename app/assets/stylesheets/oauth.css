@@ -28,9 +28,26 @@
     margin-block-start: 0.2em;
     text-align: center;
 
-    > span {
+    > span,
+    > p {
       min-inline-size: 0;
       overflow-wrap: anywhere;
+    }
+  }
+
+  /* "Authorize as …" names an address up to 254 characters long, so it wraps
+     within the panel rather than running past a narrow screen, as the switch
+     beside the addresses in the header does */
+  .oauth-consent__identity--switch,
+  .oauth-consent__actions {
+    form,
+    button {
+      max-inline-size: 100%;
+    }
+
+    button {
+      overflow-wrap: anywhere;
+      white-space: normal;
     }
   }
 

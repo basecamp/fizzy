@@ -83,7 +83,12 @@ class Oauth::ClientMetadata::Resolver
     @fetcher = fetcher
   end
 
-  def resolve(persist:)
+  # Without fetch, only a stored client can be found, though it is held to
+  # every check a fetched one is: the authorization endpoint's answer to a
+  # prompt=none request with nobody signed in, which mustn't make Fizzy fetch
+  # anything. A stored row past its expiry still names the client for that
+  # answer, which grants nothing.
+  def resolve(persist:, fetch: true)
     if !Oauth::ClientMetadata::Url.valid?(@client_id)
       unknown_client(:invalid_url)
     elsif tier == :open && !Oauth::Availability.cimd_open_registration_enabled?(@client_id)
@@ -100,8 +105,10 @@ class Oauth::ClientMetadata::Resolver
       unknown_client(:conflicting_client)
     elsif grant_cap_reached?
       refused :grant_cap, Resolution.failure(:grant_cap, GRANT_CAP_DESCRIPTION)
-    elsif row && fresh?(row)
+    elsif row && (fresh?(row) || !fetch)
       Resolution.success(row)
+    elsif !fetch
+      unknown_client(:not_stored)
     elsif persist
       resolve_by_fetch(row) { |result| persist(row, result) }
     else

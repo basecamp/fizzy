@@ -9,6 +9,7 @@ class SessionsController < ApplicationController
 
   def new
     @authentication_options = passkey_authentication_options
+    @email_address = hinted_address
   end
 
   def create
@@ -42,6 +43,22 @@ class SessionsController < ApplicationController
 
     def email_address
       params.expect(:email_address)
+    end
+
+    # An app that sent someone here to sign in may have hinted at who
+    # (login_hint), and sign-in starts with that address filled in. It's read
+    # from the authorization request saved for after sign-in, the one place it
+    # is kept, never from this page's URL, so no access log or browser history
+    # keeps it.
+    def hinted_address
+      Oauth.login_hint(saved_oauth_authorization_parameters["login_hint"])
+    end
+
+    def saved_oauth_authorization_parameters
+      saved, prefix = session[:return_to_after_authenticating].to_s, "#{new_oauth_authorization_url(script_name: nil)}?"
+      saved.start_with?(prefix) ? Rack::Utils.parse_query(saved.delete_prefix(prefix)) : {}
+    rescue ArgumentError
+      {}
     end
 
     def rate_limit_exceeded

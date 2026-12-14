@@ -11,17 +11,36 @@
 <% content_for :header do %>
   <h1 class="header__title">Connect this app to Fizzy?</h1>
 
-  <%# "Use a different account?" signs out and returns whoever signs in to this same request %>
-  <div class="oauth-consent__identity flex align-center justify-center gap-half txt-small txt-subtle">
-    <span>Signed in as <strong><%= Current.identity.email_address %></strong></span>
-    <%= button_to "Use a different account?", oauth_authorization_switch_path,
-          params: { client_id: @client.client_id, redirect_uri: @redirect_uri, response_type: "code", scope: @scope,
-            state: @state, code_challenge: @code_challenge, code_challenge_method: "S256", resource: @resource }.compact,
-          class: "btn btn--plain txt-link txt-small", form: { data: { turbo: false } } %>
-  </div>
+  <%# A login_hint naming someone else, or prompt=select_account, puts switching
+      first. The hint is only the app's word, so it's said as the app's, never
+      put on a button, and Authorize still connects whoever is signed in, as
+      its label says: the person decides. %>
+  <% if @switch_first %>
+    <div class="oauth-consent__identity oauth-consent__identity--switch flex flex-column align-center gap-half">
+      <% if @signed_in_as_someone_else %>
+        <p class="margin-none" role="note">This app asked to connect <strong><bdi><%= @login_hint %></bdi></strong>. You&rsquo;re signed in as <strong><bdi><%= Current.identity.email_address %></bdi></strong>.</p>
+      <% else %>
+        <p class="margin-none">Signed in as <strong><bdi><%= Current.identity.email_address %></bdi></strong></p>
+      <% end %>
+      <%= render "oauth/authorizations/switch", label: "Use a different account", class: "btn btn--link txt-medium" %>
+    </div>
+  <% else %>
+    <div class="oauth-consent__identity flex align-center justify-center gap-half txt-small txt-subtle">
+      <span>Signed in as <strong><bdi><%= Current.identity.email_address %></bdi></strong></span>
+      <%= render "oauth/authorizations/switch", label: "Use a different account?" %>
+    </div>
+  <% end %>
 <% end %>
 
 <article class="oauth-consent panel panel--wide shadow center txt-align-start margin-block-start-half">
+  <%# Approving a page shown to someone since signed out (another tab
+      switched) brings it back here for whoever is signed in now %>
+  <% if flash[:consent_identity_changed] %>
+    <p class="oauth-client__warning txt-small margin-none" role="alert">
+      Someone else signed in to Fizzy in this browser since this page was first shown. Check who&rsquo;s signed in, then choose again.
+    </p>
+  <% end %>
+
   <%= render "oauth/authorizations/client", client: @client, redirect_uri: @redirect_uri %>
 
   <%= form_with url: oauth_authorization_path, method: :post, data: { turbo: false }, html: { class: "flex flex-column gap" } do |f| %>
@@ -32,21 +51,39 @@
     <%= f.hidden_field :code_challenge_method, value: "S256" %>
     <%= f.hidden_field :response_type, value: "code" %>
     <%= f.hidden_field :resource, value: @resource if @resource %>
+    <%= f.hidden_field :login_hint, value: @login_hint if @login_hint %>
+    <%# Who this page was shown to, compared when it's approved, so it can't
+        connect whoever signed in since (Oauth::AuthorizationsController#require_consent_as_shown) %>
+    <%= f.hidden_field :identity_id, value: Current.identity.id %>
 
-    <%# Account binding sets @accounts: a connection then reaches the one account chosen here %>
-    <% if @accounts %>
-      <%= render "oauth/authorizations/account_picker", form: f, accounts: @accounts, selected_account_id: @account_id %>
+    <%# Account binding sets @accounts: a connection then reaches the one account
+        chosen here. With none, there's nothing to authorize, only the switch above. %>
+    <% if @accounts&.none? %>
+      <p class="margin-none" role="note">
+        <strong><bdi><%= Current.identity.email_address %></bdi></strong> isn&rsquo;t in any Fizzy account this app could connect to.
+      </p>
+    <% else %>
+      <% if @accounts %>
+        <%= render "oauth/authorizations/account_picker", form: f, accounts: @accounts, selected_account_id: @account_id %>
+      <% end %>
+
+      <%= render "oauth/authorizations/access", form: f, client: @client, scope: @scope, one_account: @accounts.present? %>
+
+      <p class="oauth-consent__fine-print txt-x-small txt-subtle margin-none">
+        If you change your mind, you can revoke its access at any time in <%= link_to "Connected apps", my_connected_apps_path, class: "txt-link" %>.
+      </p>
     <% end %>
 
-    <%= render "oauth/authorizations/access", form: f, client: @client, scope: @scope, one_account: @accounts.present? %>
-
-    <p class="oauth-consent__fine-print txt-x-small txt-subtle margin-none">
-      If you change your mind, you can revoke its access at any time in <%= link_to "Connected apps", my_connected_apps_path, class: "txt-link" %>.
-    </p>
-
     <div class="oauth-consent__actions flex gap">
-      <%= f.button type: :submit, class: "btn btn--link txt-medium" do %>
-        <span>Authorize</span>
+      <% unless @accounts&.none? %>
+        <%# No name: pressing it posts nothing of its own, so its label, an address among them, never reaches a request log %>
+        <%= f.button type: :submit, name: nil, class: "btn #{@switch_first ? "btn--outline" : "btn--link"} txt-medium" do %>
+          <% if @switch_first %>
+            <span>Authorize as <bdi><%= Current.identity.email_address %></bdi></span>
+          <% else %>
+            <span>Authorize</span>
+          <% end %>
+        <% end %>
       <% end %>
 
       <%= f.button type: :submit, name: :error, value: "access_denied", class: "btn btn--outline txt-medium" do %>
