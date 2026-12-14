@@ -6,10 +6,10 @@ class Oauth::AuthorizationsController < Oauth::BaseController
   # which overflows (a 500) past 4,096 bytes once serialized as JSON, encrypted
   # and encoded: each byte of JSON costs the cookie nearly two. JSON writes
   # every & in a URL as \u0026, six bytes for one, so the URL is measured as
-  # JSON, quotes included. At 1,700 bytes the cookie stays within 3,600,
-  # leaving the rest for SaaS's replica position (TransactionPinning), which
-  # a test measures.
-  RETURN_URL_MAXIMUM_JSON_BYTESIZE = 1700
+  # JSON, quotes included. At 1,600 bytes the cookie comes to about 3,400
+  # (encryption makes it vary by a few dozen), leaving the rest for SaaS's
+  # replica position (TransactionPinning), which a test measures.
+  RETURN_URL_MAXIMUM_JSON_BYTESIZE = 1600
   # Read to find the client and the redirect target, so refused before either.
   LOOKUP_PARAMETERS = %w[ client_id redirect_uri ]
   UNKNOWN_CLIENT_MESSAGE = "Fizzy doesn't recognize this app. It may have been removed since you started. Start again from the app."

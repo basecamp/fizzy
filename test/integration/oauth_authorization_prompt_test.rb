@@ -10,8 +10,9 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
   RETURN_URL_LIMIT = Oauth::AuthorizationsController::RETURN_URL_MAXIMUM_JSON_BYTESIZE
   # What the session cookie may use, of the 4096 bytes Rails allows, with the
   # longest request kept for after sign-in: the rest is left for SaaS's replica
-  # position (TransactionPinning), a set of server UUIDs and ranges.
-  SESSION_COOKIE_BUDGET = 3600
+  # position (TransactionPinning), a set of server UUIDs and ranges. The cookie
+  # is encrypted, so its length varies run to run by a few dozen bytes.
+  SESSION_COOKIE_BUDGET = 3550
   METADATA_CALLBACK = "http://127.0.0.1:9999/callback"
   MCP_RESOURCE = "https://mcp.example.com/mcp"
   CODE_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
