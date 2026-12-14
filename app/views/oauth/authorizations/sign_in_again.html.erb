@@ -27,7 +27,9 @@
   <%= render "oauth/authorizations/client", client: @client, redirect_uri: @redirect_uri %>
 
   <div class="oauth-consent__actions flex gap">
-    <%= render "oauth/authorizations/switch", label: "Sign in again", class: "btn btn--link txt-medium" %>
+    <%# prompt=login tells the switch this is the same person signing in again,
+        so a hint naming them still fills in sign-in %>
+    <%= render "oauth/authorizations/switch", label: "Sign in again", class: "btn btn--link txt-medium", prompt: "login" %>
 
     <%= form_with url: oauth_authorization_path, method: :post, data: { turbo: false } do |f| %>
       <%= f.hidden_field :client_id, value: @client.client_id %>

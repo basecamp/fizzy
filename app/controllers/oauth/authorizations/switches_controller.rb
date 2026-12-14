@@ -7,8 +7,9 @@
 # was the signed-out identity's, so the account check that guards granting
 # doesn't apply here. The resource is carried, so an audienced request comes
 # back as one, and its consent asks the new identity to pick an account. A
-# plausible login_hint is carried too, and fills in sign-in, unless it names
-# the person switching away.
+# plausible login_hint is carried too, and fills in sign-in from there
+# (SessionsController#new), unless it names the person switching away to
+# someone else.
 class Oauth::Authorizations::SwitchesController < Oauth::AuthorizationsController
   # Account eligibility belongs to the identity being signed out, so neither
   # account check applies; the request-level audience check still does.
@@ -17,12 +18,11 @@ class Oauth::Authorizations::SwitchesController < Oauth::AuthorizationsControlle
 
   def create
     if resumable?
-      return_to, prefill = resume_url, prefilled_address
+      return_to = switch_resume_url
 
       terminate_session
       reset_session
       session[:return_to_after_authenticating] = return_to
-      flash[:login_hint] = prefill if prefill
 
       redirect_to login_url, allow_other_host: true
     else
@@ -31,9 +31,20 @@ class Oauth::Authorizations::SwitchesController < Oauth::AuthorizationsControlle
   end
 
   private
-    # Someone choosing another account isn't offered the one they're leaving.
-    def prefilled_address
-      login_hint unless login_hint&.casecmp?(Current.identity.email_address)
+    # Someone choosing another account is neither offered the address they're
+    # leaving at sign-in nor asked about it again at consent: leaving it
+    # answered the hint. Someone signing in again as themselves (Sign in again
+    # posts prompt=login) keeps it, and is offered it.
+    def switch_resume_url
+      if leaving_hinted_address?
+        new_oauth_authorization_url(script_name: nil, **authorization_request_params.except(:login_hint))
+      else
+        resume_url
+      end
+    end
+
+    def leaving_hinted_address?
+      !prompt_values.include?("login") && login_hint&.casecmp?(Current.identity.email_address)
     end
 
     # Switching signs a browser out. A request authenticated by a bearer token

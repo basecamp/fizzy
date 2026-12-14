@@ -76,7 +76,8 @@
 
     <div class="oauth-consent__actions flex gap">
       <% unless @accounts&.none? %>
-        <%= f.button type: :submit, class: "btn #{@switch_first ? "btn--outline" : "btn--link"} txt-medium" do %>
+        <%# No name: pressing it posts nothing of its own, so its label, an address among them, never reaches a request log %>
+        <%= f.button type: :submit, name: nil, class: "btn #{@switch_first ? "btn--outline" : "btn--link"} txt-medium" do %>
           <% if @switch_first %>
             <span>Authorize as <bdi><%= Current.identity.email_address %></bdi></span>
           <% else %>

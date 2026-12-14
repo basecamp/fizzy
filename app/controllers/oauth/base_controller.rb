@@ -26,7 +26,7 @@ class Oauth::BaseController < ApplicationController
   # it as a credential, and one that isn't a string fails authentication
   # (invalid_client) like any wrong secret.
   SINGLE_VALUED_PARAMETERS = %w[
-    client_id redirect_uri scope state prompt
+    client_id redirect_uri scope state
     code code_verifier code_challenge code_challenge_method response_type
     grant_type refresh_token token token_type_hint
     resource subject_token subject_token_type requested_token_type audience account_id
@@ -141,12 +141,19 @@ class Oauth::BaseController < ApplicationController
     end
 
     # How many times a name appears in a query string or form body as sent,
-    # bare names (resource, with no =) included. One that can't be decoded
-    # counts as a repeat, so it's refused.
+    # bare names (resource, with no =) included. Only names are decoded, so a
+    # value Rack accepts but a strict decoder wouldn't (a raw non-ASCII byte,
+    # a stray %) can't make an unrelated parameter read as a repeat.
     def encoded_parameter_count(encoded, name)
-      URI.decode_www_form(encoded.to_s).count { |decoded_name, _| decoded_name == name }
+      encoded.to_s.split("&").count { |pair| decoded_parameter_name(pair.split("=", 2).first) == name }
+    end
+
+    # A name that can't be decoded is one Rack refuses before any controller
+    # runs, so it's left as sent, which names nothing here.
+    def decoded_parameter_name(encoded)
+      URI.decode_www_form_component(encoded.to_s)
     rescue ArgumentError
-      2
+      encoded
     end
 
     def service_resource?(resource)

@@ -211,11 +211,15 @@ class OauthAudienceTest < ActionDispatch::IntegrationTest
     assert_select "[data-oauth-error=?]", "invalid_request"
   end
 
-  test "consent for the MCP resource tells the client no for someone with no account to connect" do
+  test "consent for the MCP resource shows someone with no account to connect the switch and Deny, and approving tells the client no" do
     sign_in_as Identity.create!(email_address: "nobody@example.com")
 
     get_consent resource: MCP_RESOURCE
+    assert_response :success
+    assert_select "form[action=?] button", oauth_authorization_switch_path(script_name: nil), text: "Use a different account"
+    assert_select ".oauth-consent__actions button", count: 1, text: "Deny"
 
+    untenanted { post oauth_authorization_path(script_name: nil), params: consent_params(resource: MCP_RESOURCE) }
     assert_response :redirect
     assert_equal "access_denied", redirect_params["error"]
   end
@@ -224,7 +228,7 @@ class OauthAudienceTest < ActionDispatch::IntegrationTest
     sign_in_as Identity.create!(email_address: "nobody@example.com")
     @client = Oauth::Client.create!(name: "Hosted", redirect_uris: %w[ https://connector.example.com/callback ], scopes: %w[ read write ], dynamically_registered: true)
 
-    get_consent resource: MCP_RESOURCE
+    post_consent resource: MCP_RESOURCE
 
     assert_response :bad_request
     assert_select "[data-oauth-error=?]", "access_denied"
