@@ -28,6 +28,12 @@ module User::Avatar
     avatar.variable? ? avatar.variant(:thumb) : avatar
   end
 
+  # Changes whenever the avatar endpoint would serve a different image, so avatar URLs can carry it
+  # and browsers fetch the new one instead of reusing what they cached for the old.
+  def avatar_version
+    Zlib.crc32([ initials, avatar_attachment&.blob_id ].join("/")).to_s(36)
+  end
+
   def avatar_background_color
     AVATAR_COLORS[Zlib.crc32(to_param) % AVATAR_COLORS.size]
   end
