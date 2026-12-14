@@ -559,6 +559,13 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
     get_consent_with "prompt=login&prompt=none"
     assert_error_redirect "invalid_request"
     assert_nil session[:return_to_after_authenticating]
+
+    [ { client_id: [ @client.client_id ] }, { redirect_uri: [ @client.redirect_uris.first ] } ].each do |unlookable|
+      get_consent state: "earlier"
+      get_consent prompt: "none", **unlookable
+      assert_response :bad_request
+      assert_nil session[:return_to_after_authenticating]
+    end
   end
 
   test "prompt=none with nobody signed in still checks the client and its redirect" do

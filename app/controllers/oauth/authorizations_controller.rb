@@ -34,12 +34,14 @@ class Oauth::AuthorizationsController < Oauth::BaseController
   # Gated ahead of sign-in so a dark server never asks anyone to sign in for
   # it. A denial is never gated: it only tells the client no.
   before_action :require_issuance_enabled, unless: :denial?
+  # Ahead of every refusal, so a silent request refused for any reason drops
+  # an earlier one saved for after sign-in.
+  before_action :forget_oauth_return_url, if: :silent_request?
   before_action :require_single_valued_parameters
   # prompt=none may not send anyone to sign in, so a request without a session
   # goes on unauthenticated, to be answered login_required once its client and
   # redirect are checked (answer_prompt).
   before_action :save_oauth_return_url, unless: :silent_request?
-  before_action :forget_oauth_return_url, if: :silent_request?
   before_action :require_authentication, unless: :silent_request?
   before_action :authenticate_without_prompting, if: :silent_request?
   disallow_oauth_grants
