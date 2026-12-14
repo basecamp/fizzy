@@ -117,6 +117,20 @@ class OauthAuthorizationPromptTest < ActionDispatch::IntegrationTest
     assert_select "input[name=email_address]:not([value])"
   end
 
+  test "switching away from the hinted address is measured without it, as it's saved" do
+    sign_in_as :david
+    get_consent state: "", login_hint: "david@37signals.com"
+    submit_form switch_form
+    fits = "x" * (RETURN_URL_LIMIT - json_bytesize(session[:return_to_after_authenticating]))
+
+    sign_in_as :david
+    get_consent state: fits, login_hint: "david@37signals.com"
+    submit_form switch_form
+
+    assert_redirected_to_sign_in
+    assert_equal RETURN_URL_LIMIT, json_bytesize(session[:return_to_after_authenticating])
+  end
+
   test "signing in again as the address the app hinted at fills it in" do
     sign_in_as :david
     get_consent prompt: "login", login_hint: "david@37signals.com"

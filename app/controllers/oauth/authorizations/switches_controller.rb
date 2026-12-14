@@ -16,10 +16,10 @@ class Oauth::Authorizations::SwitchesController < Oauth::AuthorizationsControlle
   skip_before_action :set_account, :set_accounts, :require_consent_as_shown
   before_action :require_browser_session
 
+  # Measured as it will be saved: without the hint, when leaving the hinted
+  # address, which can bring a request back inside the limit.
   def create
-    if resumable?
-      return_to = switch_resume_url
-
+    if fits_in_session?(return_to = switch_resume_url)
       terminate_session
       reset_session
       session[:return_to_after_authenticating] = return_to
