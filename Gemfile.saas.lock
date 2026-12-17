@@ -12,8 +12,8 @@ GIT
 
 GIT
   remote: https://github.com/basecamp/console1984
-  revision: 13882c01c579487df46cee4a7136ae373e5d67ea
-  tag: v0.2.5
+  revision: 3fe465c8f1e927b72ca098ff6ceae02d674f52fd
+  ref: 3fe465c8f
   specs:
     console1984 (0.2.5)
       irb (~> 1.13)
