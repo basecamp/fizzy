@@ -33,13 +33,16 @@ COPY Gemfile Gemfile.lock Gemfile.saas Gemfile.saas.lock .ruby-version ./
 COPY lib/fizzy.rb ./lib/fizzy.rb
 COPY saas/fizzy-saas.gemspec ./saas/
 COPY saas/lib/fizzy/saas/version.rb ./saas/lib/fizzy/saas/
+# Bundler's bare git clones (ruby/*/cache/bundler/git) aren't needed once the gems are checked out:
+# keep them out of the image and the cache mount.
 RUN --mount=type=secret,id=GITHUB_TOKEN --mount=type=cache,id=fizzy-permabundle-${RUBY_VERSION},sharing=locked,target=/permabundle \
     gem install bundler && \
     BUNDLE_PATH=/permabundle BUNDLE_GITHUB__COM="$(cat /run/secrets/GITHUB_TOKEN):x-oauth-basic" bundle install && \
     cp -a /permabundle/. "$BUNDLE_PATH"/ && \
     bundle clean --force && \
-    rm -rf "$BUNDLE_PATH"/ruby/*/bundler/gems/*/.git && \
+    rm -rf /permabundle/ruby/*/cache/bundler/git "$BUNDLE_PATH"/ruby/*/cache "$BUNDLE_PATH"/ruby/*/bundler/gems/*/.git && \
     find "$BUNDLE_PATH" -type f \( -name '*.gem' -o -iname '*.a' -o -iname '*.o' -o -iname '*.h' -o -iname '*.c' -o -iname '*.hpp' -o -iname '*.cpp' \) -delete && \
+    ! grep -rqsF -f /run/secrets/GITHUB_TOKEN /permabundle "$BUNDLE_PATH" && \
     bundle exec bootsnap precompile --gemfile
 
 # Copy application code
