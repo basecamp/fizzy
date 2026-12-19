@@ -124,13 +124,11 @@ redirect), so the page you land on shows what you just did.
 ## Retrying creates safely
 
 A create whose response never arrived may or may not have happened. Sending it again blind risks making a
-second one, so some creates take an `Idempotency-Key` header: send the same key again, and you get back what
-the first request made instead of a duplicate.
-
-These creates take a key:
-
-- [Create a card](sections/cards.md#post-account_slugboardsboard_idcards)
-- [Create a comment](sections/comments.md#post-account_slugcardscard_numbercomments)
+second one, or undoing the first where the request toggles something (an assignment, a tag). So every `POST`
+in this API takes an `Idempotency-Key` header: send the same key again, and you get back what the first
+request did instead of doing it twice. That includes `POST`s with no body, such as pinning, watching, closing
+or reacting to a card, and [direct uploads](sections/rich_text.md). Signing in, signing up and OAuth's
+endpoints don't take a key.
 
 Mint a new key for each create you intend, before you first send it, and reuse it only to resend that same
 create. Make it a [UUIDv7](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-7), which carries the
@@ -153,20 +151,32 @@ Idempotency-Key: "01941f29-7c8e-7b3a-9d4f-2a6c8e1b5f30"
   record. A key that isn't a UUIDv7 is remembered for the hour too, but a resend after that is taken as a new
   create. If you've been offline longer than an hour, check whether the create landed and create only what's
   missing, under a new key.
-- **How you know it's honored**: where Fizzy advertises keys, the creates that take them answer
-  `Idempotency-Key-Honored: ?1`, and so does [`GET /my/identity`](sections/identity.md). Resend a create
-  automatically only once you've seen that header. Until then, creates that don't take a key ignore the
-  header; once Fizzy advertises keys, they refuse a keyed `POST` with `400 Bad Request` and
-  `"code": "idempotency_unsupported"`, and nothing is created: send it again without the key.
-- **A resend of a create that happened** gets `201 Created` and the same JSON as a first create, plus
-  `Idempotent-Replayed: true`. The JSON shows the record as it is now, so it includes any changes made since.
-  If it's since been deleted or you can no longer see it, you get `404 Not Found`. Either way nothing is
-  created again.
+- **How you know it's honored**: where Fizzy advertises keys, every response says so with
+  `Idempotency-Key-Honored: ?1`, [`GET /my/identity`](sections/identity.md) included. It's true of the whole
+  server, not one endpoint. Resend a create automatically only once you've seen that header, and stop if a
+  successful response arrives without it. While Fizzy advertises keys, a `POST` that doesn't take one refuses
+  a keyed request with `400 Bad Request` and `"code": "idempotency_unsupported"`, and nothing is done: send it
+  again without the key. Until then, those ignore the header.
+- **A resend of a create that happened** gets the answer the first request got, plus
+  `Idempotent-Replayed: true`, and nothing is done again:
+  - A create that answers with the record it made (a card, a comment, a board, a column, a step, a reaction,
+    an export, a direct upload) gets the same status and JSON. The JSON shows the record as it is now, so it
+    includes any changes made since.
+  - One that answers with no body (`201 Created` or `204 No Content`, as pinning, closing, or assigning do)
+    gets the same status.
+  - One whose answer showed a secret once, such as creating an access token or a webhook, isn't shown again:
+    it answers `409 Conflict` with `"code": "idempotency_unreplayable"`. Check what it made rather than
+    sending it again.
+
+  A resend is checked against your access as it stands now: if you can no longer see the record, or what the
+  request acted on, you get `404 Not Found` or `403 Forbidden` instead.
+- **A request that was refused** (a `4xx`, such as a validation failure or a missing record) did nothing, so
+  its key is free: a resend under it runs again.
 - **A resend while the first request is still being processed** answers `409 Conflict` with
   `Retry-After: 1` and `"code": "idempotency_in_progress"`. Wait and send it again.
-- **A resend after a first request that ended without a known outcome**, such as one interrupted after it
-  saved, answers `409 Conflict` with `"code": "idempotency_outcome_unknown"` and no `Retry-After`. Nothing is
-  created. Don't resend it: check whether the create landed.
+- **A resend after a first request that ended without a known outcome**, such as one that failed with a
+  `5xx` after it began to save, answers `409 Conflict` with `"code": "idempotency_outcome_unknown"` and no
+  `Retry-After`. Nothing is done. Don't resend it: check whether the create landed.
 - **The same key with a different request**, such as another body or another board, answers
   `422 Unprocessable Entity` with `"code": "idempotency_key_reused"`. Nothing is created.
 - **When we can't check keys**, a request that carries one answers `503 Service Unavailable` with

@@ -16,11 +16,11 @@ class Boards::ColumnsController < ApplicationController
   end
 
   def create
-    @column = @board.columns.create!(column_params)
+    @column = idempotently { @board.columns.create!(column_params) }
 
     respond_to do |format|
       format.turbo_stream
-      format.json { render :show, status: :created, location: board_column_path(@board, @column, format: :json) }
+      format.json { render_created_column }
     end
   end
 
@@ -43,6 +43,15 @@ class Boards::ColumnsController < ApplicationController
   end
 
   private
+    def replay_idempotent_create(column_id)
+      @column = @board.columns.find(column_id)
+      render_created_column
+    end
+
+    def render_created_column
+      render :show, formats: :json, status: :created, location: board_column_path(@board, @column, format: :json)
+    end
+
     def set_column
       @column = @board.columns.find(params[:id])
     end

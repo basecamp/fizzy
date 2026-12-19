@@ -1,7 +1,7 @@
 require "test_helper"
 
-# Card and comment creates a client can send again under the same Idempotency-Key (IdempotencyKeys,
-# IdempotentRequest), through each way a first attempt can end.
+# API creates a client can send again under the same Idempotency-Key (IdempotencyKeys,
+# IdempotentRequest), through each way a first attempt can end and each shape of answer a resend gets.
 class IdempotencyKeysApiTest < ActionDispatch::IntegrationTest
   include IdempotencyTestHelper
 
@@ -184,10 +184,12 @@ class IdempotencyKeysApiTest < ActionDispatch::IntegrationTest
   end
 
   test "an invalid key is refused" do
-    assert_no_difference -> { Card.count } do
-      create_card key: "a b"
+    [ "a b", "" ].each do |key|
+      assert_no_difference -> { Card.count } do
+        create_card key: key
+      end
+      assert_refused :bad_request, "idempotency_key_invalid"
     end
-    assert_refused :bad_request, "idempotency_key_invalid"
   end
 
   test "a quoted key is the same key as its bare form" do
@@ -206,47 +208,217 @@ class IdempotencyKeysApiTest < ActionDispatch::IntegrationTest
     assert_response :redirect
   end
 
-  test "while nothing advertises, no response says keys are honored, and other creates ignore keys" do
+  test "a resent toggle answers as the first did, and doesn't toggle back" do
+    card = cards(:logo)
+    assignee = card.board.users.active.find { !card.assigned_to?(it) }
+
+    2.times do
+      post card_assignments_path(card, format: :json), params: { assignee_id: assignee.id }, as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" }
+      assert_response :no_content
+    end
+
+    assert card.reload.assigned_to?(assignee)
+    assert_equal "true", response.headers["Idempotent-Replayed"]
+  end
+
+  test "a resent bodiless create answers with the first status, and runs once" do
+    card = cards(:logo)
+
+    assert_difference -> { card.reload.events.count }, +1 do
+      2.times do
+        post card_closure_path(card, format: :json), as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" }
+        assert_response :no_content
+      end
+    end
+    assert_equal "true", response.headers["Idempotent-Replayed"]
+  end
+
+  test "a resend is checked against the user's access as it stands now" do
+    card = cards(:logo)
+    post card_closure_path(card, format: :json), as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" }
+    assert_response :no_content
+
+    card.board.update_column :all_access, false
+    card.board.accesses.revoke_from users(:david)
+    post card_closure_path(card, format: :json), as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" }
+    assert_response :not_found
+    assert_nil response.headers["Idempotent-Replayed"]
+  end
+
+  test "writes that fail in their transaction let the key go, so the resend runs" do
+    card = cards(:logo)
+
+    2.times do
+      post card_assignments_path(card, format: :json), params: { assignee_id: "missing" }, as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" }
+      assert_response :not_found
+      assert_nil response.headers["Idempotent-Replayed"]
+    end
+  end
+
+  test "an action that fails once it has started leaves the outcome unknown" do
+    card = cards(:logo)
+    Card.any_instance.stubs(:close).raises(ActiveRecord::LockWaitTimeout)
+    assert_raises(ActiveRecord::LockWaitTimeout) do
+      post card_closure_path(card, format: :json), as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" }
+    end
+
+    Card.any_instance.unstub(:close)
+    post card_closure_path(card, format: :json), as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" }
+    assert_refused :conflict, "idempotency_outcome_unknown"
+  end
+
+  test "an action that answers 422 lets its key go" do
+    sign_in_as :kevin
+    post board_webhooks_path(@board, format: :json), as: :json, headers: { "Idempotency-Key" => "k-1" },
+      params: { webhook: { name: "Hook", url: "not a url" } }
+    assert_response :unprocessable_entity
+
+    assert_difference -> { Webhook.count }, +1 do
+      post board_webhooks_path(@board, format: :json), as: :json, headers: { "Idempotency-Key" => "k-2" },
+        params: { webhook: { name: "Hook", url: "https://example.com/hook" } }
+    end
+    assert_response :created
+
+    post board_webhooks_path(@board, format: :json), as: :json, headers: { "Idempotency-Key" => "k-1" },
+      params: { webhook: { name: "Hook", url: "not a url" } }
+    assert_response :unprocessable_entity
+    assert_nil response.headers["Idempotent-Replayed"]
+  end
+
+  test "a created record is shown again on a resend" do
+    sign_in_as :kevin
+    card = cards(:logo)
+
+    [
+      [ boards_path(format: :json), { board: { name: "Keyed" } }, -> { Board.count } ],
+      [ board_columns_path(@board, format: :json), { column: { name: "Keyed" } }, -> { Column.count } ],
+      [ card_steps_path(card, format: :json), { step: { content: "Keyed" } }, -> { Step.count } ],
+      [ card_reactions_path(card, format: :json), { reaction: { content: "👍" } }, -> { Reaction.count } ],
+      [ card_comment_reactions_path(card, comments(:logo_agreement_jz), format: :json), { reaction: { content: "👍" } }, -> { Reaction.count } ],
+      [ account_exports_path(format: :json), {}, -> { Account::Export.count } ],
+      [ user_data_exports_path(users(:kevin), format: :json), {}, -> { User::DataExport.count } ]
+    ].each do |path, params, count|
+      assert_difference count, +1, path do
+        post path, params: params, as: :json, headers: { "Idempotency-Key" => "k-#{path}" }
+        assert_response :created, path
+        first = response.parsed_body["id"]
+
+        post path, params: params, as: :json, headers: { "Idempotency-Key" => "k-#{path}" }
+        assert_response :created, path
+        assert_equal "true", response.headers["Idempotent-Replayed"], path
+        assert_equal first, response.parsed_body["id"], path
+      end
+    end
+  end
+
+  test "a resent publication or activation shows the board or webhook as it is now" do
+    sign_in_as :kevin
+
+    2.times { post board_publication_path(@board, format: :json), as: :json, headers: { "Idempotency-Key" => "k-1" } }
+    assert_response :created
+    assert_equal "true", response.headers["Idempotent-Replayed"]
+    assert_equal @board.id, response.parsed_body["id"]
+
+    webhook = webhooks(:inactive)
+    post board_webhook_activation_path(webhook.board, webhook, format: :json), as: :json, headers: { "Idempotency-Key" => "k-1" }
+    webhook.update_column :name, "Renamed"
+    post board_webhook_activation_path(webhook.board, webhook, format: :json), as: :json, headers: { "Idempotency-Key" => "k-1" }
+    assert_response :created
+    assert_equal "Renamed", response.parsed_body["name"]
+  end
+
+  test "a resend skips an export limit the first attempt reached" do
+    sign_in_as :kevin
+    (Users::DataExportsController::CURRENT_EXPORT_LIMIT - 1).times { users(:kevin).data_exports.create!(account: accounts("37s")) }
+
+    assert_difference -> { User::DataExport.count }, +1 do
+      2.times do
+        post user_data_exports_path(users(:kevin), format: :json), as: :json, headers: { "Idempotency-Key" => "k-1" }
+        assert_response :created
+      end
+    end
+    assert_equal "true", response.headers["Idempotent-Replayed"]
+  end
+
+  test "a resent direct upload gets the first blob back" do
+    params = { blob: { filename: "screenshot.png", byte_size: 12345, checksum: "GQ5SqLsM7ylnji0Wgd9wNC==", content_type: "image/png" } }
+
+    assert_difference -> { ActiveStorage::Blob.count }, +1 do
+      post rails_direct_uploads_path, as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" }, params: params
+      first = response.parsed_body["signed_id"]
+
+      post rails_direct_uploads_path, as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" }, params: params
+      assert_response :ok
+      assert_equal "true", response.headers["Idempotent-Replayed"]
+      assert_equal first, response.parsed_body["signed_id"]
+      assert response.parsed_body.dig("direct_upload", "url").present?
+    end
+  end
+
+  test "a secret shown once isn't shown again: its resend is refused, and nothing is made twice" do
+    assert_difference -> { Identity::AccessToken.count }, +1 do
+      2.times do
+        untenanted do
+          post my_access_tokens_path(format: :json), as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" },
+            params: { access_token: { description: "Keyed", permission: "read" } }
+        end
+      end
+    end
+    assert_refused :conflict, "idempotency_unreplayable"
+  end
+
+  test "while keys aren't advertised, no response says they're honored, and actions that don't honor them ignore keys" do
     create_card key: "k-1"
     assert_nil response.headers["Idempotency-Key-Honored"]
 
     untenanted { get my_identity_path(format: :json), env: bearer }
     assert_nil response.headers["Idempotency-Key-Honored"]
 
-    assert_difference -> { Board.count }, +1 do
-      post boards_path(format: :json), params: { board: { name: "Keyed" } }, as: :json, env: bearer, headers: { "Idempotency-Key" => "a b" }
+    with_idempotency_settings disabled: [ "cards#create" ] do
+      assert_difference -> { Card.count }, +2 do
+        2.times { create_card key: "k-2" }
+      end
     end
   end
 
-  test "once an action advertises, it and the identity endpoint say so, and creates that don't honor keys, direct uploads among them, refuse a keyed one" do
-    with_idempotency_settings advertise: true do
+  test "once keys are advertised, every response says so, and actions that don't honor them refuse a keyed POST" do
+    with_idempotency_settings advertise: true, honored_since: 1.hour.ago do
       create_card
+      assert_equal "?1", response.headers["Idempotency-Key-Honored"]
+
+      get card_path(cards(:logo), format: :json), env: bearer
+      assert_response :ok
+      assert_equal "?1", response.headers["Idempotency-Key-Honored"]
+
+      post card_watch_path(cards(:logo), format: :json), as: :json, env: bearer
+      assert_response :no_content
       assert_equal "?1", response.headers["Idempotency-Key-Honored"]
 
       untenanted { get my_identity_path(format: :json), env: bearer }
       assert_equal "?1", response.headers["Idempotency-Key-Honored"]
 
-      assert_no_difference -> { Board.count } do
-        post boards_path(format: :json), params: { board: { name: "Keyed" } }, as: :json, env: bearer, headers: { "Idempotency-Key" => uuid_v7 }
+      with_idempotency_settings disabled: [ "cards#create" ] do
+        assert_no_difference -> { Card.count } do
+          create_card key: uuid_v7
+        end
+        assert_refused :bad_request, "idempotency_unsupported"
+        assert_equal "?1", response.headers["Idempotency-Key-Honored"]
+
+        create_card
+        assert_response :created
+      end
+
+      untenanted do
+        post session_path(format: :json), params: { email_address: identities(:david).email_address }, as: :json, headers: { "Idempotency-Key" => uuid_v7 }
       end
       assert_refused :bad_request, "idempotency_unsupported"
-
-      assert_no_difference -> { ActiveStorage::Blob.count } do
-        post rails_direct_uploads_path, as: :json, env: bearer, headers: { "Idempotency-Key" => uuid_v7 },
-          params: { blob: { filename: "screenshot.png", byte_size: 12345, checksum: "GQ5SqLsM7ylnji0Wgd9wNC==", content_type: "image/png" } }
-      end
-      assert_refused :bad_request, "idempotency_unsupported"
-
-      assert_difference -> { Board.count }, +1 do
-        post boards_path(format: :json), params: { board: { name: "Unkeyed" } }, as: :json, env: bearer
-      end
     end
   end
 
   private
     def create_card(key: nil, board: @board, token: identity_access_tokens(:davids_api_token).token, title: "Get magic supplies")
       post board_cards_path(board, format: :json), as: :json, env: bearer(token),
-        params: { card: { title: title } }, headers: key ? { "Idempotency-Key" => key } : {}
+        params: { card: { title: title } }, headers: key.nil? ? {} : { "Idempotency-Key" => key }
     end
 
     def create_comment(key: nil, card: cards(:logo))
@@ -272,10 +444,11 @@ class IdempotencyKeysApiTest < ActionDispatch::IntegrationTest
     end
 
     def with_idempotency_settings(**settings)
-      actions = Rails.configuration.x.idempotency.actions
-      Rails.configuration.x.idempotency.actions = actions.merge("cards#create" => actions["cards#create"].merge(settings))
+      config = Rails.configuration.x.idempotency
+      previous = settings.keys.index_with { config.public_send(it) }
+      settings.each { |name, value| config.public_send("#{name}=", name == :disabled ? value.to_set : value) }
       yield
     ensure
-      Rails.configuration.x.idempotency.actions = actions
+      previous.each { |name, value| config.public_send("#{name}=", value) }
     end
 end

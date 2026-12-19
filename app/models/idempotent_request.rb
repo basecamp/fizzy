@@ -1,13 +1,23 @@
-# One attempt at an API request a client may send again under the same Idempotency-Key
+# One attempt at an API create a client may send again under the same Idempotency-Key
 # (IdempotencyKeys, docs/api/README.md "Retrying creates safely"). A marker in a short-lived store,
-# scoped to the account, the user, the app or token they came through, the action and the key, tells
-# a resend what became of the first attempt:
+# scoped to the account, the identity, the app or token they came through, the action and the key,
+# tells a resend what became of the first attempt:
 #
 # - in progress: the first attempt claimed the key and may still be running. A resend gets 409 to
 #   send again later, until the attempt is older than any request can run (IN_FLIGHT_LIMIT); then
 #   its outcome is unknown, for good.
-# - done: the first attempt's writes committed and made a record, which a resend shows again.
-# - unknown: the first attempt's writes may have committed and then failed. A resend never runs.
+# - done: the first attempt's action answered with success. A resend is answered again from what it
+#   left: the record it made, shown as it is now; or, for an action that answered without a body,
+#   the same status. An answer with a body that can't be shown again (a secret shown once) is
+#   refused as unreplayable.
+# - unknown: the first attempt's action may have written something and then failed. A resend never
+#   runs.
+#
+# Reaching the action is the line. An attempt refused before it (an access check or a precondition
+# halting) lets its key go, as does an action that answers 4xx: it refused the request, and by this
+# app's convention made nothing. Past it, a failure is unknown, unless the action's writes ran in
+# +record+, whose transaction rolled them back before they finished: then nothing was made, and the
+# key goes too.
 #
 # A marker lives for the window W (config/idempotency.yml), plus the skew a dated key may run
 # ahead by, and is then forgotten. Forgetting is
@@ -26,23 +36,33 @@ class IdempotentRequest
   class InProgress < StandardError; end
   class OutcomeUnknown < StandardError; end
   class Unavailable < StandardError; end
+  class Unreplayable < StandardError; end
+
+  # How a done attempt's action answered, which is what its resend is answered with.
+  Answer = Data.define(:status, :location, :record_id, :replayable)
 
   attr_reader :key, :action
 
   class << self
-    def advertised?(action)
-      settings_for(action)&.fetch(:advertise) || false
-    end
-
-    # Whether any action advertises. A client takes Idempotency-Key-Honored as true of the whole
-    # origin, so while one does, the identity endpoint a client probes says so too, and an action
-    # that doesn't honor keys refuses a keyed create rather than run it unguarded.
+    # Whether every response says the origin honors keys. A client takes Idempotency-Key-Honored as
+    # true of the whole origin, so it is one switch, and while it is on, an action that doesn't honor
+    # keys refuses a keyed create rather than run it unguarded.
     def advertising?
-      Rails.configuration.x.idempotency.actions.any? { |_action, settings| settings[:advertise] }
+      Rails.configuration.x.idempotency.advertise
     end
 
-    def honored_since(action)
-      settings_for(action)&.fetch(:honored_since)
+    # Whether a client is told the action honors keys: while advertising, every action that does.
+    def advertised?(action)
+      advertising? && honors?(action)
+    end
+
+    # Every action honors keys unless its kill switch is on (config/idempotency.yml disabled).
+    def honors?(action)
+      !Rails.configuration.x.idempotency.disabled.include?(action)
+    end
+
+    def honored_since
+      Rails.configuration.x.idempotency.honored_since
     end
 
     def window
@@ -67,10 +87,6 @@ class IdempotentRequest
     end
 
     private
-      def settings_for(action)
-        Rails.configuration.x.idempotency.actions[action]
-      end
-
       def canonical(value)
         case value
         when Hash then value.to_h { |name, entry| [ name.to_s, canonical(entry) ] }.sort.to_h
@@ -87,8 +103,8 @@ class IdempotentRequest
     @expires_at = marker_expiry
   end
 
-  # Claims the key for this attempt and returns nil, so the action runs; or returns the id of the
-  # record an earlier attempt made, to show again. Raises when the request mustn't run.
+  # Claims the key for this attempt and returns nil, so the request goes on; or returns the Answer
+  # an earlier attempt left, to answer with again. Raises when the request mustn't run.
   def start
     refuse_expired_key
 
@@ -98,28 +114,39 @@ class IdempotentRequest
       count :ran
       nil
     else
-      previous_record_id.tap { count :replayed }
+      previous_answer.tap { count :replayed }
     end
   rescue Unavailable
     count :unavailable
     raise
   end
 
-  # Runs the action's writes in one transaction, which returns the record they made, and marks
-  # the key done with it. If they fail, nothing committed and the key is let go for a resend to run,
-  # unless they finished and the commit then failed: the outcome is unknown, and the key says so.
+  # Runs the action, which returns the Answer it gave, and marks the key by it: done for success,
+  # let go for a refusal (4xx), unknown otherwise. An action that raises leaves the key unknown,
+  # unless its writes ran in +record+ and were rolled back before they finished.
+  def run
+    @state = :running
+    yield.tap { answered it }
+  rescue StandardError
+    @state == :rolled_back ? abandon : interrupted
+    raise
+  end
+
+  # Runs the action's writes in one transaction and returns what they return. If they fail before
+  # they finish, nothing committed, and the key is let go for a resend to run. If they finish and the
+  # commit then fails, or the action fails after them, the outcome is unknown.
   def record
     @state = :recording
     finished = false
 
-    ApplicationRecord.transaction { yield.tap { finished = true } }.tap { complete it }
+    ApplicationRecord.transaction { yield.tap { finished = true } }.tap { @state = :running }
   rescue StandardError
-    finished ? interrupted : abandon
+    @state = finished ? :running : :rolled_back
     raise
   end
 
-  # Lets the key go if the action never reached its writes: a precondition refused it, so a resend
-  # may run.
+  # Lets the key go if the action was never reached: an access check or a precondition refused the
+  # request, so a resend may run.
   def settle
     abandon if @state == :claimed
   end
@@ -142,14 +169,14 @@ class IdempotentRequest
     end
 
     def refuse_key_from_before_adoption
-      if key.minted_at && (since = self.class.honored_since(action)) && key.minted_at.before?(since)
+      if key.minted_at && (since = self.class.honored_since) && key.minted_at.before?(since)
         abandon
         count :expired
-        raise Expired, "This key was minted before #{action} honored keys"
+        raise Expired, "This key was minted before this server honored keys"
       end
     end
 
-    def previous_record_id
+    def previous_answer
       if previous = store.read(@marker_key)
         outcome_of previous
       else
@@ -162,8 +189,11 @@ class IdempotentRequest
       when previous["digest"] != @request_digest
         count :reused
         raise KeyReused, "This key was sent before with a different request"
+      when previous["state"] == "done" && previous["replayable"]
+        Answer.new(**previous.slice("status", "location", "record_id", "replayable").symbolize_keys)
       when previous["state"] == "done"
-        previous.fetch("record_id")
+        count :unreplayable
+        raise Unreplayable, "An earlier attempt with this key succeeded, and its answer can't be shown again"
       when previous["state"] == "in_progress" && Time.at(previous.fetch("started_at")).after?(IN_FLIGHT_LIMIT.ago)
         count :in_progress
         raise InProgress, "An earlier attempt with this key is still running"
@@ -173,8 +203,16 @@ class IdempotentRequest
       end
     end
 
-    def complete(record)
-      settle_marker { store.replace(@marker_key, marker(:done, record_id: record.id), owner: @owner, expires_in: remaining) }
+    def answered(answer)
+      case answer.status
+      when 200...400 then complete(answer)
+      when 400...500 then abandon
+      else interrupted
+      end
+    end
+
+    def complete(answer)
+      settle_marker { store.replace(@marker_key, marker(:done, **answer.to_h), owner: @owner, expires_in: remaining) }
     end
 
     def interrupted
@@ -185,11 +223,13 @@ class IdempotentRequest
       settle_marker { store.release(@marker_key, owner: @owner) }
     end
 
-    # The request's own outcome stands when the store fails here. A marker left in progress answers
-    # 409 for IN_FLIGHT_LIMIT, then "outcome unknown": never a second run.
+    # Once per attempt. The request's own outcome stands when the store fails here. A marker left in
+    # progress answers 409 for IN_FLIGHT_LIMIT, then "outcome unknown": never a second run.
     def settle_marker
-      @state = :settled
-      yield
+      unless @state == :settled
+        @state = :settled
+        yield
+      end
     rescue Unavailable => error
       count :unsettled
       Rails.error.report error, handled: true, severity: :warning

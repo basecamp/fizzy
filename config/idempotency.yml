@@ -1,5 +1,7 @@
-# Idempotency-Key handling for the API actions that honor it (IdempotentRequest,
-# IdempotencyKeys, docs/api/README.md "Retrying creates safely").
+# Idempotency-Key handling (IdempotentRequest, IdempotencyKeys, docs/api/README.md
+# "Retrying creates safely"). Every API create honors a key: each POST from a
+# signed-in client, unless its controller declares why it ignores keys
+# (ignores_idempotency_keys) or it is disabled below.
 #
 # window: W, in seconds. IDEMPOTENCY_WINDOW overrides it. Each key's marker
 # lives this long (plus five minutes for clocks running ahead, or until W past
@@ -11,29 +13,30 @@
 # (config/cache.yml), which would otherwise drop markers early.
 #
 # Raising it makes keys whose markers have already expired acceptable again,
-# and a resend of one would run twice. So in the same change, set every
-# action's honored_since past the last key the old window could have taken:
-# the time the last server running the old window stops, plus five minutes
-# for a key dated ahead. A UUIDv7 key minted earlier with no marker is then
-# refused. The cost: a new key minted between the deploy and that time is
-# refused too (410), and its client mints another. Lowering it needs nothing.
+# and a resend of one would run twice. So in the same change, set
+# honored_since past the last key the old window could have taken: the time
+# the last server running the old window stops, plus five minutes for a key
+# dated ahead. A UUIDv7 key minted earlier with no marker is then refused. The
+# cost: a new key minted between the deploy and that time is refused too
+# (410), and its client mints another. Lowering it needs nothing.
 #
-# actions: each action that honors keys, by controller#action.
-# - advertise: send Idempotency-Key-Honored: ?1 on the action's API responses.
-#   Turn it on only once every server running the action honors keys. While any
-#   action advertises, the identity endpoint (GET /my/identity) does too, and
-#   an action that doesn't honor keys refuses a keyed POST (400
-#   idempotency_unsupported) rather than run it unguarded.
-# - honored_since: when advertising began (ISO 8601). A UUIDv7 key minted
-#   before then that has no marker is refused (410), because a server that
-#   predates the action's support may have run it already. Quote it:
-#   honored_since: "2027-01-05T17:00:00Z"
+# advertise: send Idempotency-Key-Honored: ?1 on every response. Clients learn
+# support per origin, from any response, so it is one switch for the whole
+# app. While it is on, a keyed POST to an action that doesn't honor keys (one
+# that ignores them, or is disabled) is refused (400 idempotency_unsupported)
+# rather than run unguarded. Turn it on only once every server honors keys
+# and honored_since is set: deploy, then set honored_since, then advertise.
+#
+# honored_since: when every server began honoring keys (ISO 8601). A UUIDv7
+# key minted before then that has no marker is refused (410), because a
+# server that predates key handling may have run it already. Quote it:
+# honored_since: "2027-01-05T17:00:00Z"
+#
+# disabled: kill switches, by controller#action (cards#create). A disabled
+# action stops honoring keys: while advertising, it refuses a keyed POST
+# (400); otherwise it ignores the key, as a server without key handling would.
 shared:
   window: <%= ENV.fetch("IDEMPOTENCY_WINDOW", 3600) %>
-  actions:
-    cards#create:
-      advertise: false
-      honored_since:
-    cards/comments#create:
-      advertise: false
-      honored_since:
+  advertise: false
+  honored_since:
+  disabled: []

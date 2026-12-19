@@ -1,5 +1,6 @@
 class My::PasskeysController < ApplicationController
   disallow_oauth_grants
+  ignores_idempotency_keys only: :create, because: "Registering a passkey answers its own one-time challenge, and a second registration of the same credential is refused"
 
   include ActionPack::Passkey::Request
 

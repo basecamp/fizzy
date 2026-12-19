@@ -10,11 +10,11 @@ class Cards::StepsController < ApplicationController
   end
 
   def create
-    @step = @card.steps.create!(step_params)
+    @step = idempotently { @card.steps.create!(step_params) }
 
     respond_to do |format|
       format.turbo_stream
-      format.json { render :show, status: :created, location: card_step_path(@card, @step, format: :json) }
+      format.json { render_created_step }
     end
   end
 
@@ -43,6 +43,15 @@ class Cards::StepsController < ApplicationController
   end
 
   private
+    def replay_idempotent_create(step_id)
+      @step = @card.steps.find(step_id)
+      render_created_step
+    end
+
+    def render_created_step
+      render :show, formats: :json, status: :created, location: card_step_path(@card, @step, format: :json)
+    end
+
     def set_step
       @step = @card.steps.find(params[:id])
     end

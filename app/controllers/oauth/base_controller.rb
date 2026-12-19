@@ -1,5 +1,6 @@
 class Oauth::BaseController < ApplicationController
   disallow_account_scope
+  ignores_idempotency_keys because: "OAuth has its own rules for a repeated request (a code redeems once, a refresh replays), and clients send it no key"
 
   # Every authorization server response, errors, consent and sign-in
   # redirects included, is uncacheable and sends no Referer to another site,
