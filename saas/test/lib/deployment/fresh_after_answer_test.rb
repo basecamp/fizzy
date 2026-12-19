@@ -17,6 +17,7 @@ class Deployment::FreshAfterAnswerTest < ActiveSupport::TestCase
     [
       { "cache-control" => "max-age=31536000, public, immutable" },
       { "cache-control" => "max-age=60, s-maxage=600" },
+      { "cache-control" => "max-age=600" },
       { "cache-control" => "private", "cdn-cache-control" => "max-age=31536000, immutable" }
     ].each do |cacheable|
       [ :header, :cookie ].each do |carrier|
@@ -26,11 +27,18 @@ class Deployment::FreshAfterAnswerTest < ActiveSupport::TestCase
         assert_nil headers["vary"], [ cacheable, carrier ]
       end
     end
-    assert_equal 6, Yabeda::TestAdapter.instance.counters.fetch(Yabeda.fizzy.fresh_after_shared_claims_withheld_total)[{}]
+    assert_equal 8, Yabeda::TestAdapter.instance.counters.fetch(Yabeda.fizzy.fresh_after_shared_claims_withheld_total)[{}]
   end
 
-  test "a CDN told not to store still lets a private response claim fresh" do
-    assert_equal "fresh", answer(:fresh, { "cache-control" => "no-cache", "cdn-cache-control" => "no-store" })[FreshAfter::FRESHNESS_HEADER]
+  test "a private, unstored or unexpiring response still claims fresh, whatever a CDN is told not to keep" do
+    [
+      { "cache-control" => "no-cache", "cdn-cache-control" => "no-store" },
+      { "cache-control" => "max-age=600, private" },
+      { "cache-control" => "max-age=0, private, must-revalidate" },
+      { "cache-control" => "max-age=0" }
+    ].each do |unshared|
+      assert_equal "fresh", answer(:fresh, unshared)[FreshAfter::FRESHNESS_HEADER], unshared
+    end
   end
 
   test "a stale answer on a public response is made private and unstorable everywhere" do

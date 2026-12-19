@@ -8,8 +8,8 @@ module Deployment
     # stale body is never turned into a 304. A controller's own fresh_when can still answer 304 against the copy
     # the client holds; marked stale, that 304 confirms nothing.
     #
-    # A fresh claim is never sent on a response a shared cache may keep (public, s-maxage, or a CDN-Cache-Control
-    # that allows storing): a CDN that ignores Vary, as Cloudflare does, would replay it to clients whose token
+    # A fresh claim is never sent on a response a shared cache may keep (public, s-maxage, a max-age that isn't
+    # private or no-store, or a CDN-Cache-Control that allows storing): a CDN that ignores Vary, as Cloudflare does, would replay it to clients whose token
     # was never checked. Such a response goes out without the claim.
     #
     # An answer that makes a claim from a Fresh-After header also varies on it, so no HTTP cache answers one
@@ -52,12 +52,18 @@ module Deployment
         def shared_cacheable?(headers)
           cache_control, cdn_cache_control = directives(headers["cache-control"]), directives(headers["cdn-cache-control"])
 
-          cache_control.intersect?(%w[ public s-maxage ]) || \
-            (cdn_cache_control.any? && !cdn_cache_control.intersect?(%w[ private no-store ]))
+          cache_control.key?("public") || cache_control.key?("s-maxage") || \
+            (cache_control["max-age"].to_i.positive? && !shared_storage_forbidden?(cache_control)) || \
+            (cdn_cache_control.any? && !shared_storage_forbidden?(cdn_cache_control))
         end
 
+        def shared_storage_forbidden?(directives)
+          directives.key?("private") || directives.key?("no-store")
+        end
+
+        # Each directive's value by its name: "max-age=60, private" is { "max-age" => "60", "private" => nil }.
         def directives(value)
-          value.to_s.downcase.split(",").map { it.strip.split("=").first }.compact
+          value.to_s.downcase.split(",").filter_map { it.strip.split("=", 2).then { |name, argument| [ name, argument ] if name.present? } }.to_h
         end
 
         def vary_on_fresh_after(headers)
