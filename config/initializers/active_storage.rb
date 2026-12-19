@@ -53,6 +53,7 @@ module ActiveStorageDirectUploadsControllerExtensions
     include Authentication
     include Authorization
     include RequestForgeryProtection
+    include IdempotencyKeys
   end
 end
 

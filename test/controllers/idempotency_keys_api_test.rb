@@ -72,6 +72,20 @@ class IdempotencyKeysApiTest < ActionDispatch::IntegrationTest
     assert_response :created
   end
 
+  test "a resend shows what the first attempt made, though a create-only precondition would now refuse it" do
+    card = cards(:logo)
+    create_comment key: "k-1", card: card
+    first = response.parsed_body["id"]
+
+    card.update_column :status, "drafted"
+    assert_no_difference -> { Comment.count } do
+      create_comment key: "k-1", card: card
+    end
+    assert_response :created
+    assert_equal "true", response.headers["Idempotent-Replayed"]
+    assert_equal first, response.parsed_body["id"]
+  end
+
   test "an attempt whose writes fail lets its key go, so its resend runs" do
     Card.any_instance.stubs(:save!).raises(ActiveRecord::LockWaitTimeout)
 
@@ -204,7 +218,7 @@ class IdempotencyKeysApiTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "once an action advertises, it and the identity endpoint say so, and creates that don't honor keys refuse a keyed one" do
+  test "once an action advertises, it and the identity endpoint say so, and creates that don't honor keys, direct uploads among them, refuse a keyed one" do
     with_idempotency_settings advertise: true do
       create_card
       assert_equal "?1", response.headers["Idempotency-Key-Honored"]
@@ -214,6 +228,12 @@ class IdempotencyKeysApiTest < ActionDispatch::IntegrationTest
 
       assert_no_difference -> { Board.count } do
         post boards_path(format: :json), params: { board: { name: "Keyed" } }, as: :json, env: bearer, headers: { "Idempotency-Key" => uuid_v7 }
+      end
+      assert_refused :bad_request, "idempotency_unsupported"
+
+      assert_no_difference -> { ActiveStorage::Blob.count } do
+        post rails_direct_uploads_path, as: :json, env: bearer, headers: { "Idempotency-Key" => uuid_v7 },
+          params: { blob: { filename: "screenshot.png", byte_size: 12345, checksum: "GQ5SqLsM7ylnji0Wgd9wNC==", content_type: "image/png" } }
       end
       assert_refused :bad_request, "idempotency_unsupported"
 
