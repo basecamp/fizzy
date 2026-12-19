@@ -79,6 +79,47 @@ else
 end
 ```
 
+## Reading your own writes
+
+Fizzy serves reads from database replicas, which can trail a write by a moment. To read something you just
+changed, echo the token the write gave you.
+
+A successful write (`POST`, `PUT`, `PATCH` or `DELETE` answered with a `2xx` or `3xx`) may answer a
+`Fresh-After` header: an opaque token, good for 15 seconds. Send it back on a `GET` or `HEAD` to the same
+account, with the same credential, and Fizzy reads from a database that has your write, waiting briefly if
+it must:
+
+```
+POST /1234567/boards/5/cards.json
+→ 201 Created
+  Fresh-After: v1.Xk3…
+
+GET /1234567/cards/42.json
+Fresh-After: v1.Xk3…
+→ 200 OK
+  Freshness: fresh
+```
+
+The response says what it could promise in a `Freshness` header:
+
+| `Freshness` | Meaning |
+|-------------|---------|
+| `fresh` | The read saw every write the tokens name. |
+| `stale` | The replica hadn't caught up within the wait, so the read may miss your write. It's sent with `Cache-Control: private, no-store` and no `ETag` or `Last-Modified`, so nothing keeps it. Retry shortly if you need the write. |
+| (absent) | No promise either way: the request sent no token Fizzy could use, or Fizzy couldn't check. |
+
+- Send up to 4 tokens, comma-separated, in one `Fresh-After` header of at most 2,048 bytes. The read is
+  `fresh` only when it has every one.
+- A token that's expired, malformed, over those limits, or from another account or credential is ignored,
+  never an error.
+- Writes ignore `Fresh-After`; they always go to the primary database.
+- A token covers reads of the database. It doesn't reach search results, work done later in background jobs
+  (notifications, webhooks, exports), or anything cached in front of the database.
+- Fizzy installs without replicas never send `Fresh-After` or `Freshness`: every read is already fresh.
+
+In the browser, Fizzy does this for you with a short-lived cookie set by the write's response (including its
+redirect), so the page you land on shows what you just did.
+
 ## Error Responses
 
 When a request fails, the API response will communicate the source of the problem through the HTTP status code.
