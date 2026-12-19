@@ -35,6 +35,10 @@
 # disabled: kill switches, by controller#action (cards#create). A disabled
 # action stops honoring keys: while advertising, it refuses a keyed POST
 # (400); otherwise it ignores the key, as a server without key handling would.
+# Re-enabling one while not advertising needs honored_since moved to when the
+# re-enabling deploy finishes: keys it ran unguarded left no marker, and a
+# resend of one would run again. While advertising, a disabled action ran no
+# keyed request, so re-enabling it needs nothing.
 shared:
   window: <%= ENV.fetch("IDEMPOTENCY_WINDOW", 3600) %>
   advertise: false

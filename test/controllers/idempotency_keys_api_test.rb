@@ -255,6 +255,16 @@ class IdempotencyKeysApiTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a not-found raised outside idempotently leaves the outcome unknown, since writes may have landed before it" do
+    card = cards(:logo)
+
+    post card_triage_path(card, format: :json), params: { column_id: "missing" }, as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" }
+    assert_response :not_found
+
+    post card_triage_path(card, format: :json), params: { column_id: "missing" }, as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" }
+    assert_refused :conflict, "idempotency_outcome_unknown"
+  end
+
   test "an action that fails once it has started leaves the outcome unknown" do
     card = cards(:logo)
     Card.any_instance.stubs(:close).raises(ActiveRecord::LockWaitTimeout)

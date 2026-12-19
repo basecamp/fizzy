@@ -4,6 +4,20 @@
 class IdempotencyKeysHonored
   HEADER = "idempotency-key-honored"
 
+  # Parsed once at boot, so a malformed window or cutoff fails the deploy, not a request.
+  def self.settings(raw)
+    {
+      window: Integer(raw.fetch(:window)).seconds,
+      advertise: raw.fetch(:advertise) == true,
+      honored_since: raw[:honored_since]&.then { Time.iso8601(it.to_s) },
+      disabled: Array(raw.fetch(:disabled)).map(&:to_s).to_set
+    }.tap do |settings|
+      if settings[:advertise] && settings[:honored_since].nil?
+        raise ArgumentError, "config/idempotency.yml: set honored_since before turning advertise on"
+      end
+    end
+  end
+
   def initialize(app)
     @app = app
   end
@@ -15,17 +29,9 @@ class IdempotencyKeysHonored
   end
 end
 
-# Parsed once at boot, so a malformed window or cutoff fails the deploy, not a request.
 Rails.application.configure do
-  settings = config_for(:idempotency)
-
-  config.x.idempotency.window = Integer(settings.fetch(:window)).seconds
-  config.x.idempotency.advertise = settings.fetch(:advertise) == true
-  config.x.idempotency.honored_since = settings[:honored_since]&.then { Time.iso8601(it.to_s) }
-  config.x.idempotency.disabled = Array(settings.fetch(:disabled)).map(&:to_s).to_set
-
-  if config.x.idempotency.advertise && config.x.idempotency.honored_since.nil?
-    raise ArgumentError, "config/idempotency.yml: set honored_since before turning advertise on"
+  IdempotencyKeysHonored.settings(config_for(:idempotency)).each do |name, value|
+    config.x.idempotency.public_send("#{name}=", value)
   end
 
   config.middleware.insert_before 0, IdempotencyKeysHonored

@@ -173,6 +173,14 @@ class IdempotentRequestTest < ActiveSupport::TestCase
     assert_not_equal IdempotentRequest.digest({ b: [ 1, 2 ] }), IdempotentRequest.digest({ b: [ 2, 1 ] })
   end
 
+
+  test "advertising without honored_since fails at boot" do
+    raw = { window: 3600, advertise: true, honored_since: nil, disabled: [] }
+
+    assert_raises(ArgumentError) { IdempotencyKeysHonored.settings(raw) }
+    assert IdempotencyKeysHonored.settings(raw.merge(honored_since: "2027-01-05T17:00:00Z"))[:advertise]
+  end
+
   private
     def finish(attempt)
       attempt.start

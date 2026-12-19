@@ -1,6 +1,7 @@
 require "test_helper"
 
-# Every POST the app routes honors Idempotency-Key (IdempotencyKeys), or says why it doesn't.
+# Every POST the app routes honors Idempotency-Key (IdempotencyKeys), or says why it doesn't. A key
+# is honored only for a signed-in client, so an action that doesn't require one isn't covered.
 class IdempotencyKeysCoverageTest < ActiveSupport::TestCase
   # Routes to controllers the app doesn't own, so can't declare ignores_idempotency_keys on, by
   # controller path prefix.
@@ -61,11 +62,28 @@ class IdempotencyKeysCoverageTest < ActiveSupport::TestCase
             uncovered << Route.new(name, "#{controller.name} doesn't include IdempotencyKeys")
           elsif (reason = controller.idempotency_keys_ignored_because(action))
             excluded << Route.new(name, reason)
+          elsif !requires_authentication?(controller, action)
+            uncovered << Route.new(name, "#{controller.name} doesn't require a signed-in client for #{action}")
           else
             covered << Route.new(name, nil)
           end
         end
       end
+
+      # Whether require_authentication runs before the action. Only conditions from only:/except:
+      # can be read without a request; any other condition counts as not requiring it.
+      def requires_authentication?(controller, action)
+        instance = controller.new.tap { it.action_name = action }
+
+        controller._process_action_callbacks.any? do |callback|
+          callback.kind == :before && callback.filter == :require_authentication &&
+            conditions(callback, :@if).all? { readable?(it) && it.match?(instance) } &&
+            conditions(callback, :@unless).none? { !readable?(it) || it.match?(instance) }
+        end
+      end
+
+      def conditions(callback, kind) = Array(callback.instance_variable_get(kind))
+      def readable?(condition) = condition.is_a?(AbstractController::Callbacks::ActionFilter)
 
       def answers?(controller, action)
         controller.action_methods.include?(action) || controller.new.send(:template_exists?, action, controller._prefixes)
@@ -78,6 +96,11 @@ class IdempotencyKeysCoverageTest < ActiveSupport::TestCase
     end
 
     class CoveredController < ApplicationController
+      def create = head(:created)
+    end
+
+    class UnauthenticatedController < ApplicationController
+      allow_unauthenticated_access only: :create
       def create = head(:created)
     end
 
@@ -115,13 +138,14 @@ class IdempotencyKeysCoverageTest < ActiveSupport::TestCase
     routes.draw do
       post "/uncovered" => "idempotency_keys_coverage_test/fixtures/uncovered#create"
       post "/covered" => "idempotency_keys_coverage_test/fixtures/covered#create"
+      post "/unauthenticated" => "idempotency_keys_coverage_test/fixtures/unauthenticated#create"
       post "/excluded" => "idempotency_keys_coverage_test/fixtures/excluded#create"
       post "/dead" => "idempotency_keys_coverage_test/fixtures/dead#create"
     end
 
     coverage = Coverage.new(routes, {})
 
-    assert_equal [ "idempotency_keys_coverage_test/fixtures/uncovered#create" ], coverage.uncovered.map(&:action)
+    assert_equal %w[ uncovered unauthenticated ].map { "idempotency_keys_coverage_test/fixtures/#{it}#create" }, coverage.uncovered.map(&:action)
     assert_equal [ "idempotency_keys_coverage_test/fixtures/covered#create" ], coverage.covered.map(&:action)
     assert_equal [ Coverage::Route.new("idempotency_keys_coverage_test/fixtures/excluded#create", "A test's reason") ], coverage.excluded
     assert_equal [ "idempotency_keys_coverage_test/fixtures/dead#create" ], coverage.dead.map(&:action)
