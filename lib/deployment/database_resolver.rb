@@ -61,7 +61,10 @@ module Deployment
 
       def primary_freshness
         ActiveRecord::Base.connected_to(role: ActiveRecord.writing_role, prevent_writes: true) do
-          FreshAfter.applied?(ApplicationRecord.lease_connection, context.fresh_after_position) ? :fresh : :stale
+          connection = ApplicationRecord.lease_connection
+          context.checked_connection = context.connection_id(connection)
+
+          FreshAfter.applied?(connection, context.fresh_after_position) ? :fresh : :stale
         end
       rescue => error
         Rails.error.report(error, severity: :warning)
@@ -72,7 +75,7 @@ module Deployment
       def replica_freshness
         ActiveRecord::Base.connected_to(role: ActiveRecord.reading_role, prevent_writes: true) do
           connection = ApplicationRecord.lease_connection
-          context.checked_replica_connection = context.replica_connection_id(connection)
+          context.checked_connection = context.connection_id(connection)
 
           FreshAfter::ReplicaCheck.new(connection, context.fresh_after_position, budget: freshness_budget).fresh? ? :fresh : :stale
         end

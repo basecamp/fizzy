@@ -207,10 +207,21 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
 
   test "a replica connection that reconnected after the check claims nothing, and counts as unknown" do
     client = Object.new
-    Context.any_instance.stubs(:replica_connection_id).returns([ client, 7 ]).then.returns([ Object.new, 7 ])
+    Context.any_instance.stubs(:connection_id).returns([ client, 7 ]).then.returns([ Object.new, 7 ])
 
     assert_nil request(:get, FreshAfter::HEADER => minted_token).freshness
     assert_equal 1, counted(:fresh_after_reads_total, freshness: :unknown, source: :replica, carrier: :header)
+  end
+
+  test "a primary connection that reconnected after its check claims nothing, as one reaching a newly promoted primary" do
+    in_primary_datacenter
+    FreshAfter::ReplicaCheck.any_instance.stubs(:fresh?).returns(false)
+    Context.any_instance.stubs(:connection_id).returns([ Object.new, 7 ]).then.returns([ Object.new, 8 ]).then.returns([ Object.new, 9 ])
+
+    response = request(:get, FreshAfter::HEADER => minted_token)
+    assert_equal :writing, response.role
+    assert_nil response.freshness
+    assert_equal 1, counted(:fresh_after_reads_total, freshness: :unknown, source: :primary, carrier: :header)
   end
 
   test "a tokened read runs its async queries inline, on the connection that was checked" do

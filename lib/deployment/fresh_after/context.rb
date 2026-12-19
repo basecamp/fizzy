@@ -16,7 +16,7 @@ module Deployment
       # timestamp. Dropped on a browser's next write, so they stop taking room in the session cookie.
       RETIRED_SESSION_KEYS = %i[ last_txn last_write ].freeze
 
-      attr_accessor :checked_replica_connection
+      attr_accessor :checked_connection
 
       def self.call(request)
         new(request)
@@ -52,7 +52,7 @@ module Deployment
       # Identifies a connection to the server: the client object itself, held so it can't be collected and its
       # identity reused, and the server's thread id. Either changes when the adapter reconnects; the thread id
       # alone could repeat on another host behind the replica's address.
-      def replica_connection_id(connection)
+      def connection_id(connection)
         raw = connection.raw_connection
         [ raw, raw.thread_id ]
       end
@@ -133,18 +133,19 @@ module Deployment
           end
         end
 
-        # A replica answer holds only if the request read through the connection that was checked.
+        # An answer holds only if the request read through the connection that was checked, the replica's or,
+        # after a fallback, the primary's: one that reconnected may have reached another server, such as a
+        # primary promoted without the write.
         def freshness_still_holds?
-          @answered_from != :replica || \
-            same_connection?(ApplicationRecord.connected_to(role: ActiveRecord.reading_role) { replica_connection_id(ApplicationRecord.lease_connection) })
+          role = @answered_from == :primary ? ActiveRecord.writing_role : ActiveRecord.reading_role
+          same_connection?(ApplicationRecord.connected_to(role: role) { connection_id(ApplicationRecord.lease_connection) })
         rescue => error
           Rails.error.report(error, severity: :warning)
           false
         end
 
         def same_connection?(id)
-          checked_replica_connection.present? && \
-            id.first.equal?(checked_replica_connection.first) && id.last == checked_replica_connection.last
+          checked_connection.present? && id.first.equal?(checked_connection.first) && id.last == checked_connection.last
         end
     end
   end
