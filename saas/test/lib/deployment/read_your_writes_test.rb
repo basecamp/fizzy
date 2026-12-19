@@ -29,7 +29,7 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
       assert_match FreshAfter::TOKEN_FORMAT, request(method) { User.first }.headers[FreshAfter::HEADER], method
     end
     assert_match FreshAfter::TOKEN_FORMAT, request(:post, status: 303).headers[FreshAfter::HEADER], "a redirect is a browser's success"
-    assert_equal 6, counted(:fresh_after_minted_total)
+    assert_equal 6, counted(:fresh_after_minted_total, carrier: :header)
   end
 
   test "a refused write, a plain read, and a request outside the primary datacenter answer no token" do
@@ -67,7 +67,7 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
 
     assert_equal :reading, response.role
     assert_equal :fresh, response.freshness
-    assert_equal 1, counted(:fresh_after_reads_total, freshness: :fresh, source: :replica)
+    assert_equal 1, counted(:fresh_after_reads_total, freshness: :fresh, source: :replica, carrier: :header)
   end
 
   test "HEAD is honored like GET" do
@@ -89,7 +89,7 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
 
     assert_equal :reading, response.role
     assert_equal :stale, response.freshness
-    assert_equal 1, counted(:fresh_after_reads_total, freshness: :stale, source: :replica)
+    assert_equal 1, counted(:fresh_after_reads_total, freshness: :stale, source: :replica, carrier: :header)
     assert_equal 1, counted(:replica_stale)
   end
 
@@ -137,7 +137,7 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
       assert_equal :writing, response.role
       assert_equal :fresh, response.freshness
     end
-    assert_equal FreshAfter::PrimaryFallbackBreaker::LIMIT, counted(:fresh_after_reads_total, freshness: :fresh, source: :primary)
+    assert_equal FreshAfter::PrimaryFallbackBreaker::LIMIT, counted(:fresh_after_reads_total, freshness: :fresh, source: :primary, carrier: :header)
 
     response = request(:get, FreshAfter::HEADER => unapplied_token)
     assert_equal :reading, response.role
@@ -176,7 +176,7 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
 
     assert_equal :reading, response.role
     assert_nil response.freshness
-    assert_equal 1, counted(:fresh_after_reads_total, freshness: :unknown, source: :replica)
+    assert_equal 1, counted(:fresh_after_reads_total, freshness: :unknown, source: :replica, carrier: :header)
   end
 
   test "a replica connection that reconnected after the check claims nothing, and counts as unknown" do
@@ -184,7 +184,7 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
     Context.any_instance.stubs(:replica_connection_id).returns([ client, 7 ]).then.returns([ Object.new, 7 ])
 
     assert_nil request(:get, FreshAfter::HEADER => minted_token).freshness
-    assert_equal 1, counted(:fresh_after_reads_total, freshness: :unknown, source: :replica)
+    assert_equal 1, counted(:fresh_after_reads_total, freshness: :unknown, source: :replica, carrier: :header)
   end
 
   test "a tokened read runs its async queries inline, on the connection that was checked" do
@@ -259,13 +259,32 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
     assert_nil minted_token
   end
 
-  test "a browser's session binds its tokens, and the header wins over the cookie" do
-    browser = { "HTTP_AUTHORIZATION" => nil, "HTTP_COOKIE" => "session_token=#{signed_session_token}" }
-    token = FreshAfter.mint(ApplicationRecord.connection, binding: binding_for(CLIENT.merge(browser)))
+  test "a browser's session binds its tokens, and the header wins over the cookies" do
+    session = "session_token=#{signed_session_token}"
+    token = FreshAfter.mint(ApplicationRecord.connection, binding: browser_binding(session))
 
-    assert_equal :fresh, request(:get, **browser.merge("HTTP_COOKIE" => "#{browser["HTTP_COOKIE"]}; #{FreshAfter::COOKIE}=#{token}")).freshness
-    assert_nil request(:get, **browser.merge("HTTP_COOKIE" => "#{FreshAfter::COOKIE}=#{token}")).freshness, "no session, no binding"
-    assert_nil request(:get, **browser.merge("HTTP_COOKIE" => "#{browser["HTTP_COOKIE"]}; #{FreshAfter::COOKIE}=#{token}"), FreshAfter::HEADER => "garbage").freshness
+    assert_equal :fresh, request(:get, **BROWSER, "HTTP_COOKIE" => "#{session}; #{FreshAfter::COOKIE_PREFIX}2=#{token}").freshness
+    assert_equal 1, counted(:fresh_after_reads_total, freshness: :fresh, source: :replica, carrier: :cookie)
+    assert_nil request(:get, **BROWSER, "HTTP_COOKIE" => "#{FreshAfter::COOKIE_PREFIX}2=#{token}").freshness, "no session, no binding"
+    assert_nil request(:get, **BROWSER, "HTTP_COOKIE" => "#{session}; #{FreshAfter::COOKIE_PREFIX}2=#{token}", FreshAfter::HEADER => "garbage").freshness
+  end
+
+  test "a browser's read joins every cookie slot, so it's fresh only once the replica has each write" do
+    session = "session_token=#{signed_session_token}"
+    applied = FreshAfter.mint(ApplicationRecord.connection, binding: browser_binding(session))
+    unapplied = unapplied_token(browser_binding(session))
+    FreshAfter::ReplicaCheck.any_instance.stubs(:wait_for_executed_gtid_set).returns(false)
+
+    assert_equal :fresh, request(:get, **BROWSER, "HTTP_COOKIE" => "#{session}; #{FreshAfter::COOKIE_PREFIX}0=#{applied}").freshness
+    assert_equal :stale, request(:get, **BROWSER, "HTTP_COOKIE" => "#{session}; #{FreshAfter::COOKIE_PREFIX}0=#{applied}; #{FreshAfter::COOKIE_PREFIX}3=#{unapplied}").freshness
+  end
+
+  test "a browser's write mints its token for a cookie, not the header" do
+    in_primary_datacenter
+    response = request(:post, **BROWSER, "HTTP_COOKIE" => "session_token=#{signed_session_token}")
+
+    assert_nil response.headers[FreshAfter::HEADER]
+    assert_equal 1, counted(:fresh_after_minted_total, carrier: :cookie)
   end
 
   private
@@ -273,6 +292,7 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
 
     # The account and credential every request here comes from, unless it says otherwise.
     CLIENT = { "fizzy.external_account_id" => 897362094, "HTTP_AUTHORIZATION" => "Bearer client-a" }
+    BROWSER = { "HTTP_AUTHORIZATION" => nil }
 
     def request(method, status: 200, env: {}, **headers, &action)
       env = base_env(method).merge(CLIENT, headers.transform_keys { rack_header_key(it) }, env)
@@ -308,6 +328,10 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
       FreshAfter.mint(ApplicationRecord.connection, binding: binding_for(CLIENT))
     end
 
+    def browser_binding(session_cookie)
+      binding_for(CLIENT.merge(BROWSER, "HTTP_COOKIE" => session_cookie))
+    end
+
     def binding_for(env)
       FreshAfter.binding_for(ActionDispatch::Request.new(base_env.merge(env).compact))
     end
@@ -319,8 +343,8 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
     end
 
     # A position this server will never reach.
-    def unapplied_token
-      FreshAfter::VERSION + FreshAfter.send(:encryptor).encrypt_and_sign({ "i" => (Time.now.to_r * 1000).to_i, "p" => { "primary" => "#{server_uuid}:1-999999999999" } }, purpose: binding_for(CLIENT).purpose)
+    def unapplied_token(binding = binding_for(CLIENT))
+      FreshAfter::VERSION + FreshAfter.send(:encryptor).encrypt_and_sign({ "i" => (Time.now.to_r * 1000).to_i, "p" => { "primary" => "#{server_uuid}:1-999999999999" } }, purpose: binding.purpose)
     end
 
     def server_uuid

@@ -12,9 +12,10 @@ Yabeda.configure do
       comment: "Time spent waiting for replica to catch up with transaction",
       buckets: SHORT_HISTOGRAM_BUCKETS
 
-    counter :fresh_after_minted_total, comment: "Fresh-After tokens minted on write responses"
-    counter :fresh_after_reads_total, comment: "Reads that carried a usable Fresh-After token, by the answer they got (fresh, stale or unknown) and where they read",
-      tags: %i[ freshness source ]
+    counter :fresh_after_minted_total, comment: "Fresh-After tokens minted on write responses, by whether they went in the header or a browser's cookie",
+      tags: %i[ carrier ]
+    counter :fresh_after_reads_total, comment: "Reads that carried a usable Fresh-After token, by the answer they got (fresh, stale or unknown), where they read, and the token's carrier",
+      tags: %i[ freshness source carrier ]
     counter :fresh_after_rejected_total, comment: "Fresh-After tokens ignored, by reason", tags: %i[ reason ]
     counter :fresh_after_waiter_overflows_total, comment: "Tokened reads that found every waiter slot taken"
     counter :fresh_after_breaker_trips_total, comment: "Tokened reads refused a primary fallback by the breaker"
@@ -23,14 +24,14 @@ Yabeda.configure do
   end
 end
 
-ActiveSupport::Notifications.subscribe("minted.fresh_after") { Yabeda.fizzy.fresh_after_minted_total.increment({}) }
+ActiveSupport::Notifications.subscribe("minted.fresh_after") { |*, payload| Yabeda.fizzy.fresh_after_minted_total.increment({ carrier: payload[:carrier] }) }
 ActiveSupport::Notifications.subscribe("rejected.fresh_after") { |*, payload| Yabeda.fizzy.fresh_after_rejected_total.increment({ reason: payload[:reason] }) }
 ActiveSupport::Notifications.subscribe("waiter_overflow.fresh_after") { Yabeda.fizzy.fresh_after_waiter_overflows_total.increment({}) }
 ActiveSupport::Notifications.subscribe("breaker_trip.fresh_after") { Yabeda.fizzy.fresh_after_breaker_trips_total.increment({}) }
 ActiveSupport::Notifications.subscribe("replica_wait.fresh_after") { |*, payload| Yabeda.fizzy.replica_wait.measure({}, payload[:duration]) }
 
 ActiveSupport::Notifications.subscribe("read.fresh_after") do |*, payload|
-  Yabeda.fizzy.fresh_after_reads_total.increment({ freshness: payload[:freshness], source: payload[:source] })
+  Yabeda.fizzy.fresh_after_reads_total.increment({ freshness: payload[:freshness], source: payload[:source], carrier: payload[:carrier] })
   Yabeda.fizzy.replica_stale.increment({}) if payload[:freshness] == :stale
 end
 

@@ -108,6 +108,7 @@ module IdempotencyKeys
     end
 
     def refuse_unhonored_idempotency_key
+      ActiveSupport::Notifications.instrument "outcome.idempotent_request", action: idempotent_action, outcome: :unsupported
       refuse_idempotency_key :bad_request, "idempotency_unsupported",
         "This request doesn't honor an #{KEY_HEADER}, so it wasn't run. Send it again without one."
     end

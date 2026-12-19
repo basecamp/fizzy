@@ -17,18 +17,18 @@ class ReadYourWritesTest < ActionDispatch::IntegrationTest
     post board_cards_path(boards(:writebook))
     assert_response :redirect
 
-    cookie = set_cookie(FreshAfter::COOKIE)
-    assert_match FreshAfter::TOKEN_FORMAT, cookie[/\A#{FreshAfter::COOKIE}=([^;]+)/, 1]
+    cookie = set_cookie
+    assert_match FreshAfter::TOKEN_FORMAT, cookie[/\A#{FreshAfter::COOKIE_PREFIX}[0-3]=([^;]+)/, 1]
     assert_match(/; path=#{@account_path}(;|\z)/i, cookie)
     assert_match(/; max-age=15(;|\z)/i, cookie)
     assert_match(/; httponly(;|\z)/i, cookie)
     assert_match(/; samesite=lax(;|\z)/i, cookie)
-    assert_match FreshAfter::TOKEN_FORMAT, response.headers[FreshAfter::HEADER]
+    assert_nil response.headers[FreshAfter::HEADER], "a browser's token goes in its cookie alone"
 
     follow_redirect!
     assert_response :success
     assert_equal "fresh", response.headers[FreshAfter::FRESHNESS_HEADER]
-    assert_includes response.headers["Vary"], FreshAfter::HEADER
+    assert_not_includes response.headers["Vary"].to_s, FreshAfter::HEADER, "a cookie's answer doesn't split caches"
   end
 
   test "a browser's write leaves its session signed in, and drops what older sessions carried for the replica" do
@@ -48,11 +48,12 @@ class ReadYourWritesTest < ActionDispatch::IntegrationTest
 
     token = response.headers[FreshAfter::HEADER]
     assert_match FreshAfter::TOKEN_FORMAT, token
-    assert_nil set_cookie(FreshAfter::COOKIE), "an API client gets no cookie"
+    assert_nil set_cookie, "an API client gets no cookie"
 
     get response.headers["Location"], env: bearer(:davids_api_token).merge("HTTP_FRESH_AFTER" => token)
     assert_response :success
     assert_equal "fresh", response.headers[FreshAfter::FRESHNESS_HEADER]
+    assert_includes response.headers["Vary"], FreshAfter::HEADER
   end
 
   test "a stale answer is kept out of every cache and can't be revalidated" do
@@ -108,8 +109,8 @@ class ReadYourWritesTest < ActionDispatch::IntegrationTest
       { "HTTP_AUTHORIZATION" => "Bearer #{identity_access_tokens(token).token}" }
     end
 
-    def set_cookie(name)
-      Array(response.headers["Set-Cookie"]).flat_map { it.split("\n") }.find { it.start_with?("#{name}=") }
+    def set_cookie
+      Array(response.headers["Set-Cookie"]).flat_map { it.split("\n") }.find { it.start_with?(FreshAfter::COOKIE_PREFIX) }
     end
 
     def server_uuid

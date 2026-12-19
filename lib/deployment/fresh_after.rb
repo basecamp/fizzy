@@ -20,7 +20,11 @@ module Deployment
   module FreshAfter
     HEADER = "Fresh-After"
     FRESHNESS_HEADER = "Freshness"
-    COOKIE = "_fresh_after"
+    # A browser's tokens ride in cookies rather than the header, one per write, in one of a few slots so two
+    # overlapping writes rarely overwrite each other's token: with one cookie, a write that captured its
+    # position first but answered last would replace a newer write's token with its own older one.
+    COOKIE_PREFIX = "_fresh_after_"
+    COOKIE_SLOTS = 4
 
     VERSION = "v1."
     LIFETIME = 15.seconds
@@ -35,6 +39,7 @@ module Deployment
 
     # Rack env key the resolver's context and the response middleware share.
     FRESHNESS_ENV = "fizzy.fresh_after.freshness"
+    CARRIER_ENV = "fizzy.fresh_after.carrier"
 
     Binding = Data.define(:purpose, :source)
 

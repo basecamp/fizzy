@@ -6,7 +6,8 @@ module Deployment
     # context kept only cost a session write on every write. This one keeps none: last_write_timestamp is the
     # epoch, so the resolver reads the replica unless a token says otherwise. Instead it carries Fresh-After: it
     # reads the tokens a GET or HEAD echoes, records what the resolver found, and mints a token on a write's
-    # response, as a header for every client and, for a browser, as the _fresh_after cookie too.
+    # response: in the Fresh-After header for an API client, in one of the _fresh_after_N cookies for a
+    # browser's session.
     class Context
       WRITE_METHODS = %w[ POST PUT PATCH DELETE ].freeze
 
@@ -31,11 +32,11 @@ module Deployment
       def update_last_write_timestamp
       end
 
-      # The positions a GET or HEAD's tokens name, or nil. The header wins over the cookie. Writes ignore both:
+      # The positions a GET or HEAD's tokens name, or nil. The header wins over the cookies. Writes ignore both:
       # outside the primary datacenter the resolver treats every request as a read.
       def fresh_after_position
         unless defined?(@fresh_after_position)
-          tokens = @request.headers[HEADER].presence || @request.cookie_jar[COOKIE].presence
+          tokens = header_tokens || cookie_tokens
           @fresh_after_position = (FreshAfter.positions(tokens, binding: fresh_after_binding)&.dig("primary") if tokens && honors_fresh_after?)
         end
 
@@ -59,8 +60,11 @@ module Deployment
         status, headers, _body = response
 
         if token = mint_fresh_after(status)
-          headers[HEADER] = token
-          set_cookie token if fresh_after_binding.source == :session
+          if fresh_after_binding.source == :session
+            set_cookie token
+          else
+            headers[HEADER] = token
+          end
         end
 
         if writing?
@@ -70,11 +74,24 @@ module Deployment
         if @freshness
           freshness = freshness_still_holds? ? @freshness : :unknown
           @request.env[FRESHNESS_ENV] = freshness unless freshness == :unknown
-          FreshAfter.instrument :read, freshness: freshness, source: @answered_from
+          @request.env[CARRIER_ENV] = carrier
+          FreshAfter.instrument :read, freshness: freshness, source: @answered_from, carrier: carrier
         end
       end
 
       private
+        def header_tokens
+          @request.headers[HEADER].presence
+        end
+
+        def cookie_tokens
+          COOKIE_SLOTS.times.filter_map { @request.cookie_jar["#{COOKIE_PREFIX}#{it}"].presence }.join(", ").presence
+        end
+
+        def carrier
+          header_tokens ? :header : :cookie
+        end
+
         def fresh_after_binding
           @fresh_after_binding = FreshAfter.binding_for(@request) unless defined?(@fresh_after_binding)
           @fresh_after_binding
@@ -90,7 +107,7 @@ module Deployment
         def mint_fresh_after(status)
           if minting_write?(status) && FreshAfter.enabled? && fresh_after_binding
             ApplicationRecord.connected_to(role: ActiveRecord.writing_role) { FreshAfter.mint(ApplicationRecord.lease_connection, binding: fresh_after_binding) }.tap do |token|
-              FreshAfter.instrument :minted if token
+              FreshAfter.instrument :minted, carrier: fresh_after_binding.source == :session ? :cookie : :header if token
             end
           end
         rescue => error
@@ -108,7 +125,7 @@ module Deployment
 
         # Scoped to the account's path, which the token is bound to: another account's pages never see it.
         def set_cookie(token)
-          @request.cookie_jar[COOKIE] = { value: token, path: @request.script_name.presence || "/",
+          @request.cookie_jar["#{COOKIE_PREFIX}#{SecureRandom.random_number(COOKIE_SLOTS)}"] = { value: token, path: @request.script_name.presence || "/",
             max_age: LIFETIME.to_i, httponly: true, secure: @request.ssl?, same_site: :lax }
         end
 
