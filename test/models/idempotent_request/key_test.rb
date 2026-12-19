@@ -21,11 +21,14 @@ class IdempotentRequest::KeyTest < ActiveSupport::TestCase
     assert_equal minted, key.minted_at
   end
 
-  test "other keys are undated, and so is a UUIDv7 from too far ahead" do
+  test "other keys are undated, and so is a UUIDv7 from too far ahead, though it keeps its stamp" do
+    freeze_time
     assert_nil IdempotentRequest::Key.new(SecureRandom.uuid).minted_at
     assert_nil IdempotentRequest::Key.new("k-1").minted_at
 
-    ahead = (10.minutes.from_now.to_r * 1000).to_i
-    assert_nil IdempotentRequest::Key.new("#{format("%012x", ahead).unpack("a8a4").join("-")}-7abc-8def-0123456789ab").minted_at
+    ahead = 10.minutes.from_now.change(usec: 0)
+    key = IdempotentRequest::Key.new("#{format("%012x", (ahead.to_r * 1000).to_i).unpack("a8a4").join("-")}-7abc-8def-0123456789ab")
+    assert_nil key.minted_at
+    assert_equal ahead, key.stamped_at
   end
 end

@@ -32,9 +32,17 @@ class IdempotentRequest::Key
     @value = value
   end
 
+  # When the key was minted, by its UUIDv7 stamp; nil for a key with no stamp, or one stamped too far
+  # ahead to trust.
   def minted_at
+    stamped_at&.then { it unless it > FUTURE_SKEW.from_now }
+  end
+
+  # The time a UUIDv7 key is stamped with, however far ahead. A key stamped ahead is undated now, but
+  # dated once the clock passes its stamp, so its marker has to last until the stamp's window ends.
+  def stamped_at
     if value.match?(UUID_V7)
-      Time.at(Rational(value.delete("-").first(12).to_i(16), 1000)).then { it unless it > FUTURE_SKEW.from_now }
+      Time.at(Rational(value.delete("-").first(12).to_i(16), 1000))
     end
   end
 end

@@ -84,6 +84,7 @@ class IdempotentRequest
     @key, @action, @request_digest = key, action, request_digest
     @marker_key = "idempotency/#{Digest::SHA256.hexdigest(JSON.generate([ action, *scope, key.value ]))}"
     @owner, @started_at = SecureRandom.uuid, Time.current
+    @expires_at = marker_expiry
   end
 
   # Claims the key for this attempt and returns nil, so the action runs; or returns the id of the
@@ -91,7 +92,7 @@ class IdempotentRequest
   def start
     refuse_expired_key
 
-    if store.claim(@marker_key, marker(:in_progress), expires_in: lifetime)
+    if store.claim(@marker_key, marker(:in_progress), expires_in: remaining)
       @state = :claimed
       refuse_key_from_before_adoption
       count :ran
@@ -125,6 +126,13 @@ class IdempotentRequest
 
   private
     delegate :store, :window, to: :class
+
+    # Outlives every attempt the key can still be taken for. A dated key is taken until W past its
+    # stamp, which may be up to Key::FUTURE_SKEW ahead of now, or further for a key stamped ahead of
+    # that: undated now, it is dated, and taken, until W past its stamp. An undated key gets W.
+    def marker_expiry
+      [ @started_at + window + Key::FUTURE_SKEW, (key.stamped_at + window if key.stamped_at) ].compact.max
+    end
 
     def refuse_expired_key
       if key.minted_at&.before?(window.ago)
@@ -191,14 +199,8 @@ class IdempotentRequest
       { "state" => state.to_s, "owner" => @owner, "digest" => @request_digest, "started_at" => @started_at.to_f, **details.stringify_keys }
     end
 
-    # Outlives every key it can be claimed with: a dated key is taken until W past its mint time,
-    # which may be up to Key::FUTURE_SKEW ahead of now.
-    def lifetime
-      window + Key::FUTURE_SKEW
-    end
-
     def remaining
-      [ @started_at + lifetime - Time.current, 1.second ].max
+      [ @expires_at - Time.current, 1.second ].max
     end
 
     def count(outcome)

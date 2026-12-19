@@ -67,6 +67,17 @@ class IdempotentRequestTest < ActiveSupport::TestCase
     assert_equal @recording.id, attempt(key: key).start
   end
 
+  test "a key stamped too far ahead to date keeps its marker until it is dated and past the window" do
+    key = uuid_v7(at: 10.minutes.from_now)
+
+    attempt(key: key).then { it.start; it.record { @recording } }
+    travel IdempotentRequest.window + 9.minutes
+    assert_equal @recording.id, attempt(key: key).start
+
+    travel 2.minutes
+    assert_raises(IdempotentRequest::Expired) { attempt(key: key).start }
+  end
+
   test "a marker past its lifetime is forgotten, and the key's next attempt runs" do
     attempt.then { it.start; it.record { @recording } }
     travel IdempotentRequest.window + IdempotentRequest::Key::FUTURE_SKEW + 1.second
