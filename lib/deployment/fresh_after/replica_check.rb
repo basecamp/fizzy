@@ -25,7 +25,7 @@ module Deployment
 
       private
         def applied?
-          connection.select_value(ApplicationRecord.sanitize_sql_array([ "SELECT GTID_SUBSET(?, #{FreshAfter.executed_gtid_set})", position ])) == 1
+          FreshAfter.applied?(connection, position)
         end
 
         def waited?

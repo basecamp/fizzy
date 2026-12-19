@@ -49,17 +49,21 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
     assert_nil request(:post, "HTTP_AUTHORIZATION" => "Basic Y2xpZW50OnNlY3JldA==").headers[FreshAfter::HEADER]
   end
 
-  test "a token minted for one account and credential, echoed under another, is ignored and the read goes on as usual" do
+  test "a token minted in one account, echoed in another, is ignored and the read goes on as usual" do
     FreshAfter::ReplicaCheck.expects(:new).never
 
-    [ { "HTTP_AUTHORIZATION" => "Bearer client-b" }, { "fizzy.external_account_id" => 999 } ].each do |other|
-      Yabeda::TestAdapter.instance.reset!
-      response = request(:get, env: other, FreshAfter::HEADER => unapplied_token)
+    response = request(:get, env: { "fizzy.external_account_id" => 999 }, FreshAfter::HEADER => unapplied_token)
 
-      assert_equal :reading, response.role, other
-      assert_nil response.freshness, other
-      assert_equal 1, counted(:fresh_after_rejected_total, reason: :invalid), other
-    end
+    assert_equal :reading, response.role
+    assert_nil response.freshness
+    assert_equal 1, counted(:fresh_after_rejected_total, reason: :invalid)
+  end
+
+  test "a token is bound to the account alone, so it survives a refreshed or different credential" do
+    assert_equal binding_for(CLIENT).purpose, binding_for(CLIENT.merge("HTTP_AUTHORIZATION" => "Bearer client-b")).purpose
+    assert_not_equal binding_for(CLIENT).purpose, binding_for(CLIENT.merge("fizzy.external_account_id" => 999)).purpose
+
+    assert_equal :fresh, request(:get, "HTTP_AUTHORIZATION" => "Bearer client-b", FreshAfter::HEADER => minted_token).freshness
   end
 
   test "a token the replica has applied reads the replica, fresh" do
@@ -130,19 +134,41 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
 
   test "in the primary datacenter, a lagging replica falls back to the primary, fresh, until the breaker trips" do
     in_primary_datacenter
-    FreshAfter::ReplicaCheck.any_instance.stubs(:wait_for_executed_gtid_set).returns(false)
+    FreshAfter::ReplicaCheck.any_instance.stubs(:fresh?).returns(false)
 
     FreshAfter::PrimaryFallbackBreaker::LIMIT.times do
-      response = request(:get, FreshAfter::HEADER => unapplied_token)
+      response = request(:get, FreshAfter::HEADER => minted_token)
       assert_equal :writing, response.role
       assert_equal :fresh, response.freshness
     end
     assert_equal FreshAfter::PrimaryFallbackBreaker::LIMIT, counted(:fresh_after_reads_total, freshness: :fresh, source: :primary, carrier: :header)
 
-    response = request(:get, FreshAfter::HEADER => unapplied_token)
+    response = request(:get, FreshAfter::HEADER => minted_token)
     assert_equal :reading, response.role
     assert_equal :stale, response.freshness
     assert_equal 1, counted(:fresh_after_breaker_trips_total)
+  end
+
+  test "a primary that lacks the position, as after a failover lost the write, reads the primary marked stale" do
+    in_primary_datacenter
+    FreshAfter::ReplicaCheck.any_instance.stubs(:fresh?).returns(false)
+
+    response = request(:get, FreshAfter::HEADER => unapplied_token)
+    assert_equal :writing, response.role
+    assert_equal :stale, response.freshness
+    assert_equal 1, counted(:fresh_after_reads_total, freshness: :stale, source: :primary, carrier: :header)
+  end
+
+  test "a primary check that fails reads the primary and claims nothing" do
+    in_primary_datacenter
+    FreshAfter::ReplicaCheck.any_instance.stubs(:fresh?).returns(false)
+    FreshAfter.stubs(:applied?).raises(ActiveRecord::StatementInvalid, "check failed")
+    Rails.error.expects(:report).with { it.is_a?(ActiveRecord::StatementInvalid) }
+
+    response = request(:get, FreshAfter::HEADER => minted_token)
+    assert_equal :writing, response.role
+    assert_nil response.freshness
+    assert_equal 1, counted(:fresh_after_reads_total, freshness: :unknown, source: :primary, carrier: :header)
   end
 
   test "the breaker lets fallbacks through again once its window turns" do

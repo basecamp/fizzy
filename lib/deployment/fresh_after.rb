@@ -7,12 +7,13 @@ module Deployment
   # the replica it is about to read through, waits briefly if that replica is behind, and answers Freshness:
   # fresh or stale. A token we can't use, or one older than LIFETIME, is ignored and counted, never an error.
   #
-  # A token is bound to the account in the request's path and to the credential it presents: the browser's
-  # session cookie, or a Bearer token. Both are part of what the AEAD authenticates (the encryptor's purpose),
-  # so a token echoed under another account or another credential fails to open, exactly as a forged one does,
-  # and the read goes ahead as if none were sent. Binding happens before authentication, which runs after the
-  # check so its own queries read fresh too, so the principal is the credential presented, not the identity it
-  # authenticates as. A request outside any account, or with no credential, neither mints nor honors tokens.
+  # A token is bound to the account in the request's path, which the AEAD authenticates (the encryptor's
+  # purpose), so a token echoed under another account fails to open, exactly as a forged one does, and the read
+  # goes ahead as if none were sent. It isn't bound to the credential: an app's tokens keep working after it
+  # refreshes its access token, and a token says only that a position was written in this account, which any
+  # writer there can mint for itself. Only a request that presents a credential (a session cookie or a Bearer
+  # token) mints or honors tokens; binding happens before authentication, which runs after the check so its own
+  # queries read fresh too. A request outside any account, or with no credential, neither mints nor honors them.
   #
   # DatabaseResolver routes, Context carries a request's tokens and mints, and Answer marks the response.
   # Only a build with a replica (config/initializers/multi_db.rb) runs any of it. See docs/api/README.md,
@@ -80,11 +81,12 @@ module Deployment
         end
       end
 
-      # What a request's tokens are bound to, or nil: the account in its path (AccountSlug::Extractor) and the
-      # credential it presents, in the order authentication tries them (Authentication#require_authentication).
+      # What a request's tokens are bound to, or nil: the account in its path (AccountSlug::Extractor), for a
+      # request that presents a credential. The source is the credential's kind, in the order authentication
+      # tries them (Authentication#require_authentication): a session's write also sets the token's cookie.
       def binding_for(request)
-        if (account = request.env["fizzy.external_account_id"]) && (source, credential = principal_for(request))
-          Binding.new purpose: "fresh-after:" + Digest::SHA256.base64digest("#{account}\0#{source}\0#{credential}"), source: source
+        if (account = request.env["fizzy.external_account_id"]) && (source = credential_source(request))
+          Binding.new purpose: "fresh-after:#{account}", source: source
         end
       end
 
@@ -116,22 +118,27 @@ module Deployment
         end
       end
 
+      # Whether a server has executed every transaction in a position: the free check, no waiting.
+      def applied?(connection, position)
+        connection.select_value(ApplicationRecord.sanitize_sql_array([ "SELECT GTID_SUBSET(?, #{executed_gtid_set})", position ])) == 1
+      end
+
       def instrument(event, **payload)
         ActiveSupport::Notifications.instrument "#{event}.fresh_after", payload
       end
 
       private
-        def principal_for(request)
-          if session_token = request.cookie_jar.signed[:session_token]
-            [ :session, session_token ]
-          elsif credential = bearer_credential(request)
-            [ :bearer, credential ]
+        def credential_source(request)
+          if request.cookie_jar.signed[:session_token]
+            :session
+          elsif bearer_credential?(request)
+            :bearer
           end
         end
 
-        def bearer_credential(request)
+        def bearer_credential?(request)
           scheme, credential = request.authorization.to_s.split(" ", 2)
-          credential.strip.presence if scheme.to_s.casecmp?("Bearer") && credential
+          scheme.to_s.casecmp?("Bearer") && credential.to_s.strip.present?
         end
 
         def own_position(executed, server_uuid)
@@ -140,7 +147,7 @@ module Deployment
           end
         end
 
-        # A token minted for another account or credential opens to nil, as a forged one does.
+        # A token minted for another account opens to nil, as a forged one does.
         def decrypt(message, binding)
           payload = encryptor.decrypt_and_verify(message, purpose: binding.purpose)
           payload if payload.is_a?(Hash) && payload["p"].is_a?(Hash) && payload["p"].values.all? { POSITION_FORMAT.match?(it.to_s) }

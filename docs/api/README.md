@@ -86,8 +86,8 @@ changed, echo the token the write gave you.
 
 A successful write (`POST`, `PUT`, `PATCH` or `DELETE` answered with a `2xx` or `3xx`) may answer a
 `Fresh-After` header: an opaque token, good for 15 seconds. Send it back on a `GET` or `HEAD` to the same
-account, with the same credential, and Fizzy reads from a database that has your write, waiting briefly if
-it must:
+account, with any credential for it (it keeps working after you refresh your access token), and Fizzy reads
+from a database that has your write, waiting briefly if it must:
 
 ```
 POST /1234567/boards/5/cards.json
@@ -110,8 +110,9 @@ The response says what it could promise in a `Freshness` header:
 
 - Send up to 4 tokens, comma-separated, in one `Fresh-After` header of at most 2,048 bytes. The read is
   `fresh` only when it has every one.
-- A token that's expired, malformed, over those limits, or from another account or credential is ignored,
-  never an error.
+- A token that's expired, malformed, over those limits, or from another account is ignored, never an error.
+- A response that shared caches may keep (one marked `public`, for instance) never claims `fresh`; it comes
+  without a `Freshness` header.
 - Writes ignore `Fresh-After`; they always go to the primary database.
 - A token covers reads of the database. It doesn't reach search results, work done later in background jobs
   (notifications, webhooks, exports), or anything cached in front of the database.

@@ -39,8 +39,7 @@ module Deployment
           read_from_replica(&blk)
         when :stale
           if DatabaseResolver.in_primary_datacenter? && FreshAfter::PrimaryFallbackBreaker.allow?
-            context.answer :fresh, from: :primary
-            read_from_primary(&blk)
+            read_checked_primary(&blk)
           else
             context.answer :stale, from: :replica
             read_from_replica(&blk)
@@ -49,6 +48,24 @@ module Deployment
           context.answer :unknown, from: :replica
           read_from_replica(&blk)
         end
+      end
+
+      # The primary is checked too. Replication is asynchronous and failover automatic, so a commit the old primary
+      # acknowledged can be lost on promotion; its token then names a GTID no server will ever run. A primary
+      # missing the position answers stale rather than vouch for a write that no longer exists, and a check that
+      # fails claims nothing.
+      def read_checked_primary(&blk)
+        context.answer primary_freshness, from: :primary
+        read_from_primary(&blk)
+      end
+
+      def primary_freshness
+        ActiveRecord::Base.connected_to(role: ActiveRecord.writing_role, prevent_writes: true) do
+          FreshAfter.applied?(ApplicationRecord.lease_connection, context.fresh_after_position) ? :fresh : :stale
+        end
+      rescue => error
+        Rails.error.report(error, severity: :warning)
+        :unknown
       end
 
       # :fresh, :stale, or nil when the check itself failed: unknown, which claims nothing.

@@ -78,14 +78,14 @@ class ReadYourWritesTest < ActionDispatch::IntegrationTest
     assert_not_includes response.headers["Vary"].to_s, FreshAfter::HEADER
   end
 
-  test "another credential's token is ignored, the same person's included" do
+  test "a token survives a change of access token in the same account" do
     token = write_as_api_client
     other = identities(:david).access_tokens.create!(permission: :write, description: "Another")
 
     get card_path(cards(:logo), format: :json), env: { "HTTP_AUTHORIZATION" => "Bearer #{other.token}", "HTTP_FRESH_AFTER" => token }
 
     assert_response :success
-    assert_nil response.headers[FreshAfter::FRESHNESS_HEADER]
+    assert_equal "fresh", response.headers[FreshAfter::FRESHNESS_HEADER]
   end
 
   test "outside any account, a read answers nothing" do
