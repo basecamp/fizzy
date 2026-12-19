@@ -93,6 +93,10 @@ __Response:__
 
 Returns `201 Created` with a `Location` header pointing to the new comment.
 
+Send an `Idempotency-Key` header to make this create safe to retry: a resend with the same key returns the
+comment the first request created instead of creating it again. See
+[Retrying creates safely](../README.md#retrying-creates-safely).
+
 ## `PUT /:account_slug/cards/:card_number/comments/:comment_id`
 
 Updates a comment. Only the comment creator can update their comments.

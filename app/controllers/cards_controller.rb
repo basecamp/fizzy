@@ -6,6 +6,7 @@ class CardsController < ApplicationController
   limit_searches only: :index
 
   before_action :set_board, only: %i[ create ]
+  honors_idempotency_keys only: :create
   before_action :set_card, only: %i[ show edit update destroy ]
   before_action :redirect_if_drafted, only: :show
   before_action :ensure_permission_to_administer_card, only: %i[ destroy ]
@@ -22,8 +23,8 @@ class CardsController < ApplicationController
       end
 
       format.json do
-        @card = @board.cards.create! card_params.merge(creator: Current.user, status: "published")
-        render :show, status: :created, location: card_path(@card, format: :json)
+        @card = idempotently { @board.cards.create! card_params.merge(creator: Current.user, status: "published") }
+        render_created_card
       end
     end
   end
@@ -53,6 +54,15 @@ class CardsController < ApplicationController
   end
 
   private
+    def replay_idempotent_create(card_id)
+      @card = Current.user.accessible_cards.published.find(card_id)
+      render_created_card
+    end
+
+    def render_created_card
+      render :show, formats: :json, status: :created, location: card_path(@card, format: :json)
+    end
+
     def searching?
       @filter.terms.present?
     end
