@@ -8,6 +8,10 @@ module Deployment
     # stale body is never turned into a 304. A controller's own fresh_when can still answer 304 against the copy
     # the client holds; marked stale, that 304 confirms nothing.
     #
+    # A fresh claim is never sent on a response a shared cache may keep (public, s-maxage, or a CDN-Cache-Control
+    # that allows storing): a CDN that ignores Vary, as Cloudflare does, would replay it to clients whose token
+    # was never checked. Such a response goes out without the claim.
+    #
     # An answer that makes a claim from a Fresh-After header also varies on it, so no HTTP cache answers one
     # token's request with a copy fetched under another, Freshness header and all. One whose tokens came in a
     # browser's cookies doesn't: Vary: Cookie would split every cache's copies, and a browser's cached copy is
@@ -25,8 +29,12 @@ module Deployment
 
         case env[FRESHNESS_ENV]
         when :fresh
-          headers[FRESHNESS_HEADER] = "fresh"
-          vary_on_fresh_after(headers) if env[CARRIER_ENV] == :header
+          if shared_cacheable?(headers)
+            FreshAfter.instrument :shared_claim_withheld
+          else
+            headers[FRESHNESS_HEADER] = "fresh"
+            vary_on_fresh_after(headers) if env[CARRIER_ENV] == :header
+          end
         when :stale
           headers[FRESHNESS_HEADER] = "stale"
           vary_on_fresh_after(headers) if env[CARRIER_ENV] == :header
@@ -40,6 +48,18 @@ module Deployment
       end
 
       private
+        # A stale answer needs no such care: it's made private and no-store.
+        def shared_cacheable?(headers)
+          cache_control, cdn_cache_control = directives(headers["cache-control"]), directives(headers["cdn-cache-control"])
+
+          cache_control.intersect?(%w[ public s-maxage ]) || \
+            (cdn_cache_control.any? && !cdn_cache_control.intersect?(%w[ private no-store ]))
+        end
+
+        def directives(value)
+          value.to_s.downcase.split(",").map { it.strip.split("=").first }.compact
+        end
+
         def vary_on_fresh_after(headers)
           fields = headers["vary"].to_s.split(",").map(&:strip).reject(&:empty?)
 

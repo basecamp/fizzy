@@ -19,6 +19,7 @@ Yabeda.configure do
     counter :fresh_after_rejected_total, comment: "Fresh-After tokens ignored, by reason", tags: %i[ reason ]
     counter :fresh_after_waiter_overflows_total, comment: "Tokened reads that found every waiter slot taken"
     counter :fresh_after_breaker_trips_total, comment: "Tokened reads refused a primary fallback by the breaker"
+    counter :fresh_after_shared_claims_withheld_total, comment: "Fresh answers sent without their claim because a shared cache may keep the response"
 
     counter :idempotency_requests_total, comment: "Requests sent with an Idempotency-Key, by what became of them", tags: %i[ action outcome ]
   end
@@ -28,6 +29,7 @@ ActiveSupport::Notifications.subscribe("minted.fresh_after") { |*, payload| Yabe
 ActiveSupport::Notifications.subscribe("rejected.fresh_after") { |*, payload| Yabeda.fizzy.fresh_after_rejected_total.increment({ reason: payload[:reason] }) }
 ActiveSupport::Notifications.subscribe("waiter_overflow.fresh_after") { Yabeda.fizzy.fresh_after_waiter_overflows_total.increment({}) }
 ActiveSupport::Notifications.subscribe("breaker_trip.fresh_after") { Yabeda.fizzy.fresh_after_breaker_trips_total.increment({}) }
+ActiveSupport::Notifications.subscribe("shared_claim_withheld.fresh_after") { Yabeda.fizzy.fresh_after_shared_claims_withheld_total.increment({}) }
 ActiveSupport::Notifications.subscribe("replica_wait.fresh_after") { |*, payload| Yabeda.fizzy.replica_wait.measure({}, payload[:duration]) }
 
 ActiveSupport::Notifications.subscribe("read.fresh_after") do |*, payload|
