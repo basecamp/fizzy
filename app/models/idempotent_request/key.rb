@@ -14,6 +14,11 @@ class IdempotentRequest::Key
   # A key dated further ahead than this came from a clock too wrong to trust, so it counts as undated.
   FUTURE_SKEW = 5.minutes
 
+  # A key stamped further ahead than this is refused. Its marker would have to outlast the stamp's window,
+  # and Solid Cache forgets rows after max_age (config/cache.yml); a key it forgot while the key was
+  # still undated would run again.
+  FUTURE_LIMIT = 1.day
+
   class Invalid < StandardError; end
 
   attr_reader :value
@@ -21,10 +26,12 @@ class IdempotentRequest::Key
   def self.parse(header)
     value = header.match(QUOTED)&.then { it[1].gsub(/\\(["\\])/, '\1') } || header[BARE]
 
-    if value&.length.in?(LENGTH)
-      new(value)
-    else
+    if !value&.length.in?(LENGTH)
       raise Invalid, "Idempotency-Key must be a string of 1 to 255 printable ASCII characters"
+    elsif (key = new(value)).stamped_at&.after?(FUTURE_LIMIT.from_now)
+      raise Invalid, "Idempotency-Key is a UUIDv7 stamped more than a day ahead; check the clock that minted it"
+    else
+      key
     end
   end
 

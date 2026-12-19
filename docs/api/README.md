@@ -144,8 +144,8 @@ Idempotency-Key: "01941f29-7c8e-7b3a-9d4f-2a6c8e1b5f30"
 - **The key** is a quoted string of 1 to 255 printable ASCII characters, as the
   [Idempotency-Key draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)
   describes it. The same characters unquoted, without spaces, are the same key. Keys are compared exactly. A
-  key we can't read answers `400 Bad Request` with `"code": "idempotency_key_invalid"`, and nothing is
-  created.
+  key we can't read, or a UUIDv7 stamped more than a day ahead of our clock, answers `400 Bad Request` with
+  `"code": "idempotency_key_invalid"`, and nothing is created.
 - **A key is yours alone**: it belongs to the user making the request, in that account, through that app or
   access token, for that kind of create.
 - **Keys last an hour.** A UUIDv7 key minted more than an hour ago is refused with `410 Gone` and
