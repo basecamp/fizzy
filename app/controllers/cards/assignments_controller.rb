@@ -8,7 +8,7 @@ class Cards::AssignmentsController < ApplicationController
   end
 
   def create
-    if @card.toggle_assignment @board.users.active.find(params[:assignee_id])
+    if idempotently { @card.toggle_assignment @board.users.active.find(params[:assignee_id]) }
       respond_to do |format|
         format.turbo_stream
         format.json { head :no_content }

@@ -3,6 +3,7 @@ class Sessions::PasskeysController < ApplicationController
 
   disallow_account_scope
   require_unauthenticated_access
+  ignores_idempotency_keys because: "A passkey sign-in answers its own one-time challenge, and nobody is signed in to scope a key to"
   rate_limit to: 10, within: 3.minutes, only: :create, with: :rate_limit_exceeded
 
   def create

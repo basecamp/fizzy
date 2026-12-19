@@ -20,11 +20,11 @@ class Cards::Comments::ReactionsController < ApplicationController
   end
 
   def create
-    @reaction = @reactable.reactions.create!(params.expect(reaction: :content))
+    @reaction = idempotently { @reactable.reactions.create!(params.expect(reaction: :content)) }
 
     respond_to do |format|
       format.turbo_stream { render "reactions/create" }
-      format.json { render "reactions/show", status: :created }
+      format.json { render_created_reaction }
     end
   end
 
@@ -38,6 +38,14 @@ class Cards::Comments::ReactionsController < ApplicationController
   end
 
   private
+    def replay_idempotent_create(reaction_id)
+      @reaction = @reactable.reactions.find(reaction_id)
+      render_created_reaction
+    end
+
+    def render_created_reaction
+      render "reactions/show", formats: :json, status: :created
+    end
     def set_comment
       @comment = @card.comments.find(params[:comment_id])
     end

@@ -79,6 +79,113 @@ else
 end
 ```
 
+## Reading your own writes
+
+Fizzy serves reads from database replicas, which can trail a write by a moment. To read something you just
+changed, echo the token the write gave you.
+
+A successful write (`POST`, `PUT`, `PATCH` or `DELETE` answered with a `2xx` or `3xx`) may answer a
+`Fresh-After` header: an opaque token, good for 15 seconds. Send it back on a `GET` or `HEAD` to the same
+account, with any credential for it (it keeps working after you refresh your access token), and Fizzy reads
+from a database that has your write, waiting briefly if it must:
+
+```
+POST /1234567/boards/5/cards.json
+→ 201 Created
+  Fresh-After: v1.Xk3…
+
+GET /1234567/cards/42.json
+Fresh-After: v1.Xk3…
+→ 200 OK
+  Freshness: fresh
+```
+
+The response says what it could promise in a `Freshness` header:
+
+| `Freshness` | Meaning |
+|-------------|---------|
+| `fresh` | The read saw every write the tokens name. |
+| `stale` | The replica hadn't caught up within the wait, so the read may miss your write. It's sent with `Cache-Control: private, no-store` and no `ETag` or `Last-Modified`, so nothing keeps it. Retry shortly if you need the write. |
+| (absent) | No promise either way: the request sent no token Fizzy could use, or Fizzy couldn't check. |
+
+- Send up to 4 tokens, comma-separated, in one `Fresh-After` header of at most 2,048 bytes. The read is
+  `fresh` only when it has every one.
+- A token that's expired, malformed, over those limits, or from another account is ignored, never an error.
+- A response that shared caches may keep (one marked `public`, for instance) never claims `fresh`; it comes
+  without a `Freshness` header.
+- Writes ignore `Fresh-After`; they always go to the primary database.
+- A token covers reads of the database. It doesn't reach search results, work done later in background jobs
+  (notifications, webhooks, exports), or anything cached in front of the database.
+- Fizzy installs without replicas never send `Fresh-After` or `Freshness`: every read is already fresh.
+
+In the browser, Fizzy does this for you with a short-lived cookie set by the write's response (including its
+redirect), so the page you land on shows what you just did.
+
+## Retrying creates safely
+
+A create whose response never arrived may or may not have happened. Sending it again blind risks making a
+second one, or undoing the first where the request toggles something (an assignment, a tag). So every `POST`
+in this API takes an `Idempotency-Key` header: send the same key again, and you get back what the first
+request did instead of doing it twice. That includes `POST`s with no body, such as pinning, watching, closing
+or reacting to a card, and [direct uploads](sections/rich_text.md). Signing in, signing up and OAuth's
+endpoints don't take a key.
+
+Mint a new key for each create you intend, before you first send it, and reuse it only to resend that same
+create. Make it a [UUIDv7](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-7), which carries the
+time it was minted. In Ruby it's `SecureRandom.uuid_v7`:
+
+```
+POST /1234567/boards/5/cards.json
+Idempotency-Key: "01941f29-7c8e-7b3a-9d4f-2a6c8e1b5f30"
+```
+
+- **The key** is a quoted string of 1 to 255 printable ASCII characters, as the
+  [Idempotency-Key draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)
+  describes it. The same characters unquoted, without spaces, are the same key. Keys are compared exactly. A
+  key we can't read, or a UUIDv7 stamped more than a day ahead of our clock, answers `400 Bad Request` with
+  `"code": "idempotency_key_invalid"`, and nothing is created.
+- **A key is yours alone**: it belongs to the user making the request, in that account, through that app or
+  access token, for that kind of create.
+- **Keys last an hour.** A UUIDv7 key minted more than an hour ago is refused with `410 Gone` and
+  `"code": "idempotency_key_expired"`, and nothing is created, so a late resend can never make a second
+  record. A key that isn't a UUIDv7 is remembered for the hour too, but a resend after that is taken as a new
+  create. If you've been offline longer than an hour, check whether the create landed and create only what's
+  missing, under a new key.
+- **How you know it's honored**: where Fizzy advertises keys, every response says so with
+  `Idempotency-Key-Honored: ?1`, [`GET /my/identity`](sections/identity.md) included. It's true of the whole
+  server, not one endpoint. Resend a create automatically only once you've seen that header, and stop if a
+  successful response arrives without it. While Fizzy advertises keys, a `POST` that doesn't take one refuses
+  a keyed request with `400 Bad Request` and `"code": "idempotency_unsupported"`, and nothing is done: send it
+  again without the key. Until then, those ignore the header.
+- **A resend of a create that happened** gets the answer the first request got, plus
+  `Idempotent-Replayed: true`, and nothing is done again:
+  - A create that answers with the record it made (a card, a comment, a board, a column, a step, a reaction,
+    an export, a direct upload) gets the same status and JSON. The JSON shows the record as it is now, so it
+    includes any changes made since.
+  - One that answers with no body (`201 Created` or `204 No Content`, as pinning, closing, or assigning do)
+    gets the same status.
+  - One whose answer showed a secret once, such as creating an access token or a webhook, isn't shown again:
+    it answers `409 Conflict` with `"code": "idempotency_unreplayable"`. Check what it made rather than
+    sending it again.
+
+  A resend is checked against your access as it stands now: if you can no longer see the record, or what the
+  request acted on, you get `404 Not Found` or `403 Forbidden` instead.
+- **A request that was refused** with a `4xx` before it began to act, such as on a validation failure or a
+  record you can't see, did nothing, so its key is free: a resend under it runs again. A refusal found only
+  once it had begun, such as a missing record named in the body, leaves its outcome unknown instead (below).
+- **A resend while the first request is still being processed** answers `409 Conflict` with
+  `Retry-After: 1` and `"code": "idempotency_in_progress"`. Wait and send it again.
+- **A resend after a first request that ended without a known outcome**, such as one that failed after it
+  began to act, answers `409 Conflict` with `"code": "idempotency_outcome_unknown"` and no
+  `Retry-After`. Nothing is done. Don't resend it: check whether the create landed.
+- **The same key with a different request**, such as another body or another board, answers
+  `422 Unprocessable Entity` with `"code": "idempotency_key_reused"`. Nothing is created.
+- **When we can't check keys**, a request that carries one answers `503 Service Unavailable` with
+  `Retry-After` and `"code": "idempotency_unavailable"`, and nothing is created. Send it again under the same
+  key.
+
+Each refusal's body is `{"error": "<what happened>", "code": "<code>"}`.
+
 ## Error Responses
 
 When a request fails, the API response will communicate the source of the problem through the HTTP status code.

@@ -26,7 +26,9 @@ class ActiveRecordSqlRedactionTest < ActiveSupport::TestCase
     "oauth_clients.client_secret_digest" => "a digest; the secret itself isn't stored",
     "oauth_clients.token_endpoint_auth_method" => "names how a client authenticates: none, client_secret_basic or client_secret_post",
     "push_subscriptions.auth_key" => "Web Push accepts a message only when it is signed with our VAPID key",
-    "push_subscriptions.p256dh_key" => "a public key"
+    "push_subscriptions.p256dh_key" => "a public key",
+    "solid_cache_entries.key" => "a cache key: a fragment's or rate limit's name, or a digest naming an idempotency marker",
+    "solid_cache_entries.key_hash" => "a hash of the cache key, for its index"
   }
 
   SECRET_LOOKING_COLUMN = /token|code|secret|passw|digest|key|salt|otp|nonce|credential/

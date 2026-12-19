@@ -26,11 +26,11 @@ class BoardsController < ApplicationController
   end
 
   def create
-    @board = Board.create! board_params.with_defaults(all_access: true)
+    @board = idempotently { Board.create! board_params.with_defaults(all_access: true) }
 
     respond_to do |format|
       format.html { redirect_to board_path(@board) }
-      format.json { render :show, status: :created, location: board_path(@board, format: :json) }
+      format.json { render_created_board }
     end
   end
 
@@ -72,6 +72,15 @@ class BoardsController < ApplicationController
   end
 
   private
+    def replay_idempotent_create(board_id)
+      @board = Current.user.boards.find(board_id)
+      render_created_board
+    end
+
+    def render_created_board
+      render :show, formats: :json, status: :created, location: board_path(@board, format: :json)
+    end
+
     def searching?
       @filter.terms.present?
     end
