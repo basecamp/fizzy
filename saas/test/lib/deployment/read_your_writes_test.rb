@@ -279,11 +279,11 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
     assert_equal :stale, request(:get, **BROWSER, "HTTP_COOKIE" => "#{session}; #{FreshAfter::COOKIE_PREFIX}0=#{applied}; #{FreshAfter::COOKIE_PREFIX}3=#{unapplied}").freshness
   end
 
-  test "a browser's write mints its token for a cookie, not the header" do
+  test "a session's write mints its token for a cookie, and in the header for an app that keeps no cookie jar" do
     in_primary_datacenter
     response = request(:post, **BROWSER, "HTTP_COOKIE" => "session_token=#{signed_session_token}")
 
-    assert_nil response.headers[FreshAfter::HEADER]
+    assert_match FreshAfter::TOKEN_FORMAT, response.headers[FreshAfter::HEADER]
     assert_equal 1, counted(:fresh_after_minted_total, carrier: :cookie)
   end
 

@@ -6,8 +6,9 @@ module Deployment
     # context kept only cost a session write on every write. This one keeps none: last_write_timestamp is the
     # epoch, so the resolver reads the replica unless a token says otherwise. Instead it carries Fresh-After: it
     # reads the tokens a GET or HEAD echoes, records what the resolver found, and mints a token on a write's
-    # response: in the Fresh-After header for an API client, in one of the _fresh_after_N cookies for a
-    # browser's session.
+    # response: in the Fresh-After header for every client and, for a session, in one of the _fresh_after_N
+    # cookies too. A browser sends the cookie back on its own; a native app signed in with a session cookie it
+    # sets by hand keeps no cookie jar, so it echoes the header like any API client.
     class Context
       WRITE_METHODS = %w[ POST PUT PATCH DELETE ].freeze
 
@@ -60,11 +61,8 @@ module Deployment
         status, headers, _body = response
 
         if token = mint_fresh_after(status)
-          if fresh_after_binding.source == :session
-            set_cookie token
-          else
-            headers[HEADER] = token
-          end
+          headers[HEADER] = token
+          set_cookie token if fresh_after_binding.source == :session
         end
 
         if writing?

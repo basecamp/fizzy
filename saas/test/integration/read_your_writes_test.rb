@@ -23,7 +23,7 @@ class ReadYourWritesTest < ActionDispatch::IntegrationTest
     assert_match(/; max-age=15(;|\z)/i, cookie)
     assert_match(/; httponly(;|\z)/i, cookie)
     assert_match(/; samesite=lax(;|\z)/i, cookie)
-    assert_nil response.headers[FreshAfter::HEADER], "a browser's token goes in its cookie alone"
+    assert_match FreshAfter::TOKEN_FORMAT, response.headers[FreshAfter::HEADER]
 
     follow_redirect!
     assert_response :success
