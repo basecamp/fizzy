@@ -27,6 +27,19 @@ class Account::ImportTest < ActiveSupport::TestCase
     assert Account.exists?(recent_failed_account.id)
   end
 
+  test "cleanup destroys accounts with attachments for failed imports" do
+    account = accounts(:initech)
+    Current.account = account
+    cards(:radio).image.attach io: StringIO.new("x" * 1024), filename: "test.png", content_type: "image/png"
+    failed = Account::Import.create!(account: account, identity: identities(:mike), status: :failed, created_at: 8.days.ago)
+
+    Account::Import.cleanup
+
+    assert_not Account::Import.exists?(failed.id)
+    assert_not Account.exists?(account.id)
+    assert_empty Storage::Entry.where(account_id: account.id)
+  end
+
   test "export and import round-trip preserves account data" do
     source_account = accounts("37s")
     exporter = users(:david)
