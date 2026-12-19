@@ -24,6 +24,17 @@ class IdempotentRequest::EntryStoreTest < ActiveSupport::TestCase
     assert_equal "b", @store.read("k")["owner"]
   end
 
+  test "a marker taken over gets a new row, so Solid Cache ages it from the claim" do
+    @store.claim("k", marker("a"), expires_in: 1.minute)
+    first = SolidCache::Entry.find_by!(key: "test:k")
+    travel 61.seconds
+
+    @store.claim("k", marker("b"), expires_in: 1.minute)
+    renewed = SolidCache::Entry.find_by!(key: "test:k")
+    # Its created_at is the database's clock, which travel doesn't move; a new row is the new id.
+    assert_operator renewed.id, :>, first.id
+  end
+
   test "only the owner replaces or releases its marker" do
     @store.claim("k", marker("a"), expires_in: 1.minute)
 

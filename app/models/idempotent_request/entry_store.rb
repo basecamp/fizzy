@@ -9,8 +9,9 @@
 # Any database error raises IdempotentRequest::Unavailable, and the request is refused.
 #
 # A row carries its own expiry in its marker, since the table has none of its own: an expired marker
-# reads as absent, and a claim takes it over with the same conditioned UPDATE. Solid Cache deletes the
-# rows itself once they pass its max_age (config/cache.yml), which must stay longer than the window.
+# reads as absent, and a claim takes it over by deleting the row it read and inserting its own. Solid
+# Cache deletes rows itself once they pass its max_age (config/cache.yml), which must stay longer than
+# any marker's lifetime.
 #
 # Keys are namespaced like the app's cache keys, so environments sharing a cache database stay apart.
 # Each datacenter has its own cache database; this works because every POST is served in the primary
@@ -65,9 +66,13 @@ class IdempotentRequest::EntryStore
       false
     end
 
+    # Deletes the expired row and claims afresh, rather than updating it in place, so the new marker's
+    # row is as young as its marker: Solid Cache ages rows out by when they were made, and a renewed
+    # marker in an old row could go before its window ends. Of attempts racing here, one inserts.
     def take_over_expired(key, value)
       if (current = row(key)) && live_marker(current).nil?
-        swap(key, current, value)
+        entries(key).where(value: current).delete_all
+        insert(key, value)
       else
         false
       end
