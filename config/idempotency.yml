@@ -41,6 +41,7 @@
 # keyed request, so re-enabling it needs nothing.
 shared:
   window: <%= ENV.fetch("IDEMPOTENCY_WINDOW", 3600) %>
-  advertise: false
-  honored_since:
+  advertise: true
+  # The production deploy of #3393 finished by 08:05:45Z; five minutes on covers a key dated ahead.
+  honored_since: "2026-12-20T08:11:00Z"
   disabled: []

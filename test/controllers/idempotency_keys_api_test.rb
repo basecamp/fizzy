@@ -392,15 +392,17 @@ class IdempotencyKeysApiTest < ActionDispatch::IntegrationTest
   end
 
   test "while keys aren't advertised, no response says they're honored, and actions that don't honor them ignore keys" do
-    create_card key: "k-1"
-    assert_nil response.headers["Idempotency-Key-Honored"]
+    with_idempotency_settings advertise: false do
+      create_card key: "k-1"
+      assert_nil response.headers["Idempotency-Key-Honored"]
 
-    untenanted { get my_identity_path(format: :json), env: bearer }
-    assert_nil response.headers["Idempotency-Key-Honored"]
+      untenanted { get my_identity_path(format: :json), env: bearer }
+      assert_nil response.headers["Idempotency-Key-Honored"]
 
-    with_idempotency_settings disabled: [ "cards#create" ] do
-      assert_difference -> { Card.count }, +2 do
-        2.times { create_card key: "k-2" }
+      with_idempotency_settings disabled: [ "cards#create" ] do
+        assert_difference -> { Card.count }, +2 do
+          2.times { create_card key: "k-2" }
+        end
       end
     end
   end
