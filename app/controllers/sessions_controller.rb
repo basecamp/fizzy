@@ -3,6 +3,7 @@ class SessionsController < ApplicationController
 
   disallow_account_scope
   require_unauthenticated_access except: :destroy
+  ignores_idempotency_keys because: "Signing in starts a session or sends a code, and nobody is signed in to scope a key to"
   rate_limit to: 10, within: 3.minutes, only: :create, with: :rate_limit_exceeded
 
   layout "public"

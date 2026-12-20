@@ -6,6 +6,7 @@ class ApplicationController < ActionController::Base
   include RequestForgeryProtection
   include TurboFlash, ViewTransitions
   include RoutingHeaders
+  include IdempotencyKeys
 
   # Bump to retire every cached fragment and every browser's cached page at once. It expires
   # all fragment caches together, so expect a cold-cache load at rollout.

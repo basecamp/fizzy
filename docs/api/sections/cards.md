@@ -184,6 +184,10 @@ __Response:__
 
 Returns `201 Created` with a `Location` header pointing to the new card.
 
+Send an `Idempotency-Key` header to make this create safe to retry: a resend with the same key returns the card
+the first request created instead of creating it again. See
+[Retrying creates safely](../README.md#retrying-creates-safely).
+
 ## `PUT /:account_slug/cards/:card_number`
 
 Updates a card.

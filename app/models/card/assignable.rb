@@ -23,6 +23,7 @@ module Card::Assignable
   end
 
   private
+    # Each answers whether the assignment changed, not whether an event was recorded: a draft records none.
     def assign(user)
       assignment = assignments.create assignee: user, assigner: Current.user
 
@@ -30,12 +31,15 @@ module Card::Assignable
         watch_by user
         track_event :assigned, assignee_ids: [ user.id ]
       end
+
+      assignment.persisted?
     rescue ActiveRecord::RecordNotUnique
-      # Already assigned
+      false # Already assigned
     end
 
     def unassign(user)
       destructions = assignments.destroy_by assignee: user
       track_event :unassigned, assignee_ids: [ user.id ] if destructions.any?
+      destructions.any?
     end
 end

@@ -1,5 +1,6 @@
 class Notifications::UnsubscribesController < ApplicationController
   allow_unauthenticated_access
+  ignores_idempotency_keys because: "An email's unsubscribe link, answered by its token rather than a signed-in client, and the same however often it runs"
   skip_forgery_protection
 
   before_action :set_user

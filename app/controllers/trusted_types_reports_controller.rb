@@ -6,6 +6,7 @@ class TrustedTypesReportsController < ApplicationController
 
   disallow_account_scope
   allow_unauthenticated_access
+  ignores_idempotency_keys because: "Browsers' violation reports, logged and never stored"
   skip_forgery_protection
 
   # A page load with an editor sends a few dozen reports in its first seconds.

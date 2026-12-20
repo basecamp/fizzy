@@ -53,10 +53,27 @@ module ActiveStorageDirectUploadsControllerExtensions
     include Authentication
     include Authorization
     include RequestForgeryProtection
+    include IdempotencyKeys
   end
+end
+
+# Rails' create (the pinned Rails, app/controllers/active_storage/direct_uploads_controller.rb),
+# keeping the blob it makes so a resend under the same Idempotency-Key gets that blob back, with a
+# freshly signed upload URL, rather than a second blob (IdempotencyKeys).
+module ActiveStorageDirectUploadsIdempotency
+  def create
+    blob = idempotently { ActiveStorage::Blob.create_before_direct_upload!(**blob_args) }
+    render json: direct_upload_json(blob)
+  end
+
+  private
+    def replay_idempotent_create(blob_id)
+      render json: direct_upload_json(ActiveStorage::Blob.find(blob_id))
+    end
 end
 
 Rails.application.config.to_prepare do
   ActiveStorage::BaseController.include ActiveStorageControllerExtensions
   ActiveStorage::DirectUploadsController.include ActiveStorageDirectUploadsControllerExtensions
+  ActiveStorage::DirectUploadsController.prepend ActiveStorageDirectUploadsIdempotency
 end

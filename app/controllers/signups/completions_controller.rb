@@ -4,6 +4,7 @@ class Signups::CompletionsController < ApplicationController
   layout "public"
 
   disallow_account_scope
+  ignores_idempotency_keys because: "Completing a signup is a browser form that makes the first account, outside any account a key is scoped to"
 
   def new
     @signup = Signup.new(identity: Current.identity)
