@@ -296,24 +296,33 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
     assert_nil minted_token
   end
 
-  test "a browser's session binds its tokens, and the header wins over the cookies" do
+  test "a browser's session binds its token, and the header wins over the cookie" do
     session = "session_token=#{signed_session_token}"
     token = FreshAfter.mint(ApplicationRecord.connection, binding: browser_binding(session))
 
-    assert_equal :fresh, request(:get, **BROWSER, "HTTP_COOKIE" => "#{session}; #{FreshAfter::COOKIE_PREFIX}2=#{token}").freshness
+    assert_equal :fresh, request(:get, **BROWSER, "HTTP_COOKIE" => "#{session}; #{FreshAfter::COOKIE}=#{token}").freshness
     assert_equal 1, counted(:fresh_after_reads_total, freshness: :fresh, source: :replica, carrier: :cookie)
-    assert_nil request(:get, **BROWSER, "HTTP_COOKIE" => "#{FreshAfter::COOKIE_PREFIX}2=#{token}").freshness, "no session, no binding"
-    assert_nil request(:get, **BROWSER, "HTTP_COOKIE" => "#{session}; #{FreshAfter::COOKIE_PREFIX}2=#{token}", FreshAfter::HEADER => "garbage").freshness
+    assert_nil request(:get, **BROWSER, "HTTP_COOKIE" => "#{FreshAfter::COOKIE}=#{token}").freshness, "no session, no binding"
+    assert_nil request(:get, **BROWSER, "HTTP_COOKIE" => "#{session}; #{FreshAfter::COOKIE}=#{token}", FreshAfter::HEADER => "garbage").freshness
   end
 
-  test "a browser's read joins every cookie slot, so it's fresh only once the replica has each write" do
+  test "a browser's read checks its one cookie, and is stale while the replica lacks that write" do
     session = "session_token=#{signed_session_token}"
-    applied = FreshAfter.mint(ApplicationRecord.connection, binding: browser_binding(session))
     unapplied = unapplied_token(browser_binding(session))
     FreshAfter::ReplicaCheck.any_instance.stubs(:wait_for_executed_gtid_set).returns(false)
 
-    assert_equal :fresh, request(:get, **BROWSER, "HTTP_COOKIE" => "#{session}; #{FreshAfter::COOKIE_PREFIX}0=#{applied}").freshness
-    assert_equal :stale, request(:get, **BROWSER, "HTTP_COOKIE" => "#{session}; #{FreshAfter::COOKIE_PREFIX}0=#{applied}; #{FreshAfter::COOKIE_PREFIX}3=#{unapplied}").freshness
+    assert_equal :stale, request(:get, **BROWSER, "HTTP_COOKIE" => "#{session}; #{FreshAfter::COOKIE}=#{unapplied}").freshness
+  end
+
+  test "a cookie an earlier build set under another name counts for nothing" do
+    session = "session_token=#{signed_session_token}"
+    unapplied = unapplied_token(browser_binding(session))
+    FreshAfter::ReplicaCheck.any_instance.stubs(:wait_for_executed_gtid_set).returns(false)
+
+    response = request(:get, **BROWSER, "HTTP_COOKIE" => "#{session}; _fresh_after_0=#{unapplied}; _fresh_after_3=#{unapplied}")
+
+    assert_nil response.freshness
+    assert_equal :reading, response.role
   end
 
   test "a session's write mints its token for a cookie, and in the header for an app that keeps no cookie jar" do

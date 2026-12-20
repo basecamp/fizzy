@@ -119,7 +119,8 @@ The response says what it could promise in a `Freshness` header:
 - Fizzy installs without replicas never send `Fresh-After` or `Freshness`: every read is already fresh.
 
 In the browser, Fizzy does this for you with a short-lived cookie set by the write's response (including its
-redirect), so the page you land on shows what you just did.
+redirect), so the page you land on shows what you just did. A read whose token came in that cookie can answer
+`Freshness: stale`, but never `fresh`: only a token sent in the `Fresh-After` header earns that.
 
 ## Retrying creates safely
 

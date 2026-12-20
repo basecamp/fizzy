@@ -6,9 +6,9 @@ module Deployment
     # context kept only cost a session write on every write. This one keeps none: last_write_timestamp is the
     # epoch, so the resolver reads the replica unless a token says otherwise. Instead it carries Fresh-After: it
     # reads the tokens a GET or HEAD echoes, records what the resolver found, and mints a token on a write's
-    # response: in the Fresh-After header for every client and, for a session, in one of the _fresh_after_N
-    # cookies too. A browser sends the cookie back on its own; a native app signed in with a session cookie it
-    # sets by hand keeps no cookie jar, so it echoes the header like any API client.
+    # response: in the Fresh-After header for every client and, for a session, in the _fresh_after cookie too,
+    # replacing the one before. A browser sends the cookie back on its own; a native app signed in with a
+    # session cookie it sets by hand keeps no cookie jar, so it echoes the header like any API client.
     class Context
       WRITE_METHODS = %w[ POST PUT PATCH DELETE ].freeze
 
@@ -33,7 +33,7 @@ module Deployment
       def update_last_write_timestamp
       end
 
-      # The positions a GET or HEAD's tokens name, or nil. The header wins over the cookies. Writes ignore both:
+      # The positions a GET or HEAD's tokens name, or nil. The header wins over the cookie. Writes ignore both:
       # outside the primary datacenter the resolver treats every request as a read.
       def fresh_after_position
         unless defined?(@fresh_after_position)
@@ -83,7 +83,7 @@ module Deployment
         end
 
         def cookie_tokens
-          COOKIE_SLOTS.times.filter_map { @request.cookie_jar["#{COOKIE_PREFIX}#{it}"].presence }.join(", ").presence
+          @request.cookie_jar[COOKIE].presence
         end
 
         def carrier
@@ -123,7 +123,7 @@ module Deployment
 
         # Scoped to the account's path, which the token is bound to: another account's pages never see it.
         def set_cookie(token)
-          @request.cookie_jar["#{COOKIE_PREFIX}#{SecureRandom.random_number(COOKIE_SLOTS)}"] = { value: token, path: @request.script_name.presence || "/",
+          @request.cookie_jar[COOKIE] = { value: token, path: @request.script_name.presence || "/",
             max_age: LIFETIME.to_i, httponly: true, secure: @request.ssl?, same_site: :lax }
         end
 

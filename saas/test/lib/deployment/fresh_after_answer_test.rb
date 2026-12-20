@@ -20,14 +20,28 @@ class Deployment::FreshAfterAnswerTest < ActiveSupport::TestCase
       { "cache-control" => "max-age=600" },
       { "cache-control" => "private", "cdn-cache-control" => "max-age=31536000, immutable" }
     ].each do |cacheable|
-      [ :header, :cookie ].each do |carrier|
-        headers = answer(:fresh, cacheable, carrier: carrier)
+      headers = answer(:fresh, cacheable)
 
-        assert_nil headers[FreshAfter::FRESHNESS_HEADER], [ cacheable, carrier ]
-        assert_nil headers["vary"], [ cacheable, carrier ]
-      end
+      assert_nil headers[FreshAfter::FRESHNESS_HEADER], cacheable
+      assert_nil headers["vary"], cacheable
     end
-    assert_equal 8, Yabeda::TestAdapter.instance.counters.fetch(Yabeda.fizzy.fresh_after_shared_claims_withheld_total)[{}]
+    assert_equal 4, Yabeda::TestAdapter.instance.counters.fetch(Yabeda.fizzy.fresh_after_shared_claims_withheld_total)[{}]
+  end
+
+  test "a fresh answer to a token from a browser's cookie claims nothing and varies on nothing" do
+    headers = answer(:fresh, { "cache-control" => "max-age=0, private, must-revalidate" }, carrier: :cookie)
+
+    assert_nil headers[FreshAfter::FRESHNESS_HEADER]
+    assert_nil headers["vary"]
+  end
+
+  test "a stale answer to a token from a browser's cookie is still marked and kept out of every cache" do
+    headers = answer(:stale, { "cache-control" => "max-age=0, private, must-revalidate", "etag" => %("x") }, carrier: :cookie)
+
+    assert_equal "stale", headers[FreshAfter::FRESHNESS_HEADER]
+    assert_equal "private, no-store", headers["cache-control"]
+    assert_nil headers["etag"]
+    assert_nil headers["vary"]
   end
 
   test "a private, unstored or unexpiring response still claims fresh, whatever a CDN is told not to keep" do

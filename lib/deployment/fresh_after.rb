@@ -3,9 +3,10 @@ module Deployment
   #
   # A write answers with a Fresh-After token: the primary's GTID position once the request has committed,
   # encrypted and authenticated so it is opaque to clients and can't be forged. A client echoes it on the GETs
-  # that follow, like a pagination cursor; a browser carries it in the _fresh_after cookie. Such a read checks
-  # the replica it is about to read through, waits briefly if that replica is behind, and answers Freshness:
-  # fresh or stale. A token we can't use, or one older than LIFETIME, is ignored and counted, never an error.
+  # that follow, like a pagination cursor; a browser carries it in one cookie (COOKIE). Such a read checks the
+  # replica it is about to read through, waits briefly if that replica is behind, and answers Freshness: fresh or
+  # stale, or for a token that came in the cookie, only stale. A token we can't use, or one older than LIFETIME,
+  # is ignored and counted, never an error.
   #
   # A token is bound to the account in the request's path, which the AEAD authenticates (the encryptor's
   # purpose), so a token echoed under another account fails to open, exactly as a forged one does, and the read
@@ -21,11 +22,14 @@ module Deployment
   module FreshAfter
     HEADER = "Fresh-After"
     FRESHNESS_HEADER = "Freshness"
-    # A browser's tokens ride in cookies rather than the header, one per write, in one of a few slots so two
-    # overlapping writes rarely overwrite each other's token: with one cookie, a write that captured its
-    # position first but answered last would replace a newer write's token with its own older one.
-    COOKIE_PREFIX = "_fresh_after_"
-    COOKIE_SLOTS = 4
+    # A browser's token is one cookie, which each write sets, replacing the last. Overlapping writes, where the
+    # earlier capture is answered last, leave the cookie short of the later write. So may a write across a
+    # failover, since a token names only its own primary's writes. Either costs a stale read or a few, while
+    # the replica lags, and no cookie read claims fresh (Answer). A comma-list in the one cookie could carry
+    # tokens across a promotion for sequential writes, but not for overlapping ones (both responses join the
+    # same incoming cookie), so it isn't kept: see FA-ALGEBRA in fizzy#3393. Cookies an earlier build set
+    # under other names count for nothing.
+    COOKIE = "_fresh_after"
 
     VERSION = "v1."
     LIFETIME = 15.seconds
@@ -71,8 +75,9 @@ module Deployment
       end
 
       # The primary's own component of gtid_executed, read on the writing connection after the request's last
-      # commit. Components from other server uuids predate the last failover and are on every replica already,
-      # so the token stays small whatever the failover history.
+      # commit. A token vouches only for its own primary's writes: components from other server uuids are left
+      # out, which keeps it small whatever the failover history, so it doesn't cover a write an earlier primary
+      # took before a failover.
       def mint(connection, binding:, now: Time.now)
         executed, server_uuid = connection.select_rows("SELECT #{executed_gtid_set}, @@server_uuid").first
 

@@ -11,14 +11,14 @@ class ReadYourWritesTest < ActionDispatch::IntegrationTest
     @account_path = "/#{ActiveRecord::FixtureSet.identify("37signals")}"
   end
 
-  test "a browser's write sets the token cookie on its redirect, and the read it lands on is fresh" do
+  test "a browser's write sets the token cookie on its redirect, and the read it lands on claims nothing" do
     sign_in_as :kevin
 
     post board_cards_path(boards(:writebook))
     assert_response :redirect
 
     cookie = set_cookie
-    assert_match FreshAfter::TOKEN_FORMAT, cookie[/\A#{FreshAfter::COOKIE_PREFIX}[0-3]=([^;]+)/, 1]
+    assert_match FreshAfter::TOKEN_FORMAT, cookie[/\A#{FreshAfter::COOKIE}=([^;]+)/, 1]
     assert_match(/; path=#{@account_path}(;|\z)/i, cookie)
     assert_match(/; max-age=15(;|\z)/i, cookie)
     assert_match(/; httponly(;|\z)/i, cookie)
@@ -27,8 +27,19 @@ class ReadYourWritesTest < ActionDispatch::IntegrationTest
 
     follow_redirect!
     assert_response :success
-    assert_equal "fresh", response.headers[FreshAfter::FRESHNESS_HEADER]
+    assert_nil response.headers[FreshAfter::FRESHNESS_HEADER], "a cookie may be short of a write, so its read claims nothing"
     assert_not_includes response.headers["Vary"].to_s, FreshAfter::HEADER, "a cookie's answer doesn't split caches"
+  end
+
+  test "a browser's next write replaces its one token cookie" do
+    sign_in_as :kevin
+
+    post board_cards_path(boards(:writebook))
+    post board_cards_path(boards(:writebook))
+
+    assert_equal 1, Array(response.headers["Set-Cookie"]).flat_map { it.split("\n") }.count { it.start_with?("_fresh_after") }
+    assert_match(/\A#{FreshAfter::COOKIE}=/, set_cookie)
+    assert_equal 1, cookies.to_hash.keys.count { it.start_with?("_fresh_after") }, "the jar holds one token cookie"
   end
 
   test "a browser's write leaves its session signed in, and drops what older sessions carried for the replica" do
@@ -110,7 +121,7 @@ class ReadYourWritesTest < ActionDispatch::IntegrationTest
     end
 
     def set_cookie
-      Array(response.headers["Set-Cookie"]).flat_map { it.split("\n") }.find { it.start_with?(FreshAfter::COOKIE_PREFIX) }
+      Array(response.headers["Set-Cookie"]).flat_map { it.split("\n") }.find { it.start_with?("#{FreshAfter::COOKIE}=") }
     end
 
     def server_uuid

@@ -9,16 +9,17 @@ module Deployment
     # the client holds; marked stale, that 304 confirms nothing.
     #
     # A fresh claim is never sent on a response a shared cache may keep (public, s-maxage, a max-age that isn't
-    # private or no-store, or a CDN-Cache-Control that allows storing): a CDN that ignores Vary, as Cloudflare does, would replay it to clients whose token
-    # was never checked. Such a response goes out without the claim.
+    # private or no-store, or a CDN-Cache-Control that allows storing): a CDN that ignores Vary, as Cloudflare
+    # does, would replay it to clients whose token was never checked. Such a response goes out without the claim.
     #
     # An answer that makes a claim from a Fresh-After header also varies on it, so no HTTP cache answers one
-    # token's request with a copy fetched under another, Freshness header and all. One whose tokens came in a
-    # browser's cookies doesn't: Vary: Cookie would split every cache's copies, and a browser's cached copy is
-    # private to it already. Every other response stays as it was: a copy
-    # without a Freshness header claims nothing to whoever it's served to, and a header that wasn't a token this
-    # client could use (anyone can send one) mustn't split a shared cache's copies. A stale answer also overrides
-    # CDN-Cache-Control, which a CDN obeys over Cache-Control.
+    # token's request with a copy fetched under another, Freshness header and all. A browser's token comes in
+    # its cookie, which a cache can't vary on without splitting every copy, and which may be short of a write
+    # (FreshAfter::COOKIE), so its fresh answer claims nothing: it goes out as a plain copy, with no Freshness
+    # header and no Vary. Its stale answer is still marked, and no-store keeps it out of every cache. Every
+    # other response stays as it was: a copy without a Freshness header claims nothing to whoever it's served
+    # to, and a header that wasn't a token this client could use (anyone can send one) mustn't split a shared
+    # cache's copies. A stale answer also overrides CDN-Cache-Control, which a CDN obeys over Cache-Control.
     class Answer
       def initialize(app)
         @app = app
@@ -29,15 +30,15 @@ module Deployment
 
         case env[FRESHNESS_ENV]
         when :fresh
-          if shared_cacheable?(headers)
+          if header_token?(env) && shared_cacheable?(headers)
             FreshAfter.instrument :shared_claim_withheld
-          else
+          elsif header_token?(env)
             headers[FRESHNESS_HEADER] = "fresh"
-            vary_on_fresh_after(headers) if env[CARRIER_ENV] == :header
+            vary_on_fresh_after(headers)
           end
         when :stale
           headers[FRESHNESS_HEADER] = "stale"
-          vary_on_fresh_after(headers) if env[CARRIER_ENV] == :header
+          vary_on_fresh_after(headers) if header_token?(env)
           headers["cache-control"] = "private, no-store"
           headers["cdn-cache-control"] = "no-store"
           headers.delete("etag")
@@ -48,6 +49,10 @@ module Deployment
       end
 
       private
+        def header_token?(env)
+          env[CARRIER_ENV] == :header
+        end
+
         # A stale answer needs no such care: it's made private and no-store.
         def shared_cacheable?(headers)
           cache_control, cdn_cache_control = directives(headers["cache-control"]), directives(headers["cdn-cache-control"])
