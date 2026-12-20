@@ -25,8 +25,10 @@ class ReadYourWritesTest < ActionDispatch::IntegrationTest
     assert_match(/; samesite=lax(;|\z)/i, cookie)
     assert_match FreshAfter::TOKEN_FORMAT, response.headers[FreshAfter::HEADER]
 
-    follow_redirect!
+    reads = []
+    ActiveSupport::Notifications.subscribed(->(*, payload) { reads << payload }, "read.fresh_after") { follow_redirect! }
     assert_response :success
+    assert_equal [ { freshness: :fresh, source: :replica, carrier: :cookie } ], reads, "the cookie came back and was checked"
     assert_nil response.headers[FreshAfter::FRESHNESS_HEADER], "a cookie may be short of a write, so its read claims nothing"
     assert_not_includes response.headers["Vary"].to_s, FreshAfter::HEADER, "a cookie's answer doesn't split caches"
   end
