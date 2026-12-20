@@ -32,6 +32,10 @@
 # server that predates key handling may have run it already. Quote it:
 # honored_since: "2027-01-05T17:00:00Z"
 #
+# Both are a deployment's own facts, so each deployment sets them:
+# IDEMPOTENCY_ADVERTISE=true and IDEMPOTENCY_HONORED_SINCE override them here.
+# Hosted Fizzy sets them for production in saas/config/deploy.production.yml.
+#
 # disabled: kill switches, by controller#action (cards#create). A disabled
 # action stops honoring keys: while advertising, it refuses a keyed POST
 # (400); otherwise it ignores the key, as a server without key handling would.
@@ -41,7 +45,6 @@
 # keyed request, so re-enabling it needs nothing.
 shared:
   window: <%= ENV.fetch("IDEMPOTENCY_WINDOW", 3600) %>
-  advertise: true
-  # The production deploy of #3393 finished by 08:05:45Z; five minutes on covers a key dated ahead.
-  honored_since: "2026-12-20T08:11:00Z"
+  advertise: <%= ENV.fetch("IDEMPOTENCY_ADVERTISE", "false") == "true" %>
+  honored_since: <%= ENV["IDEMPOTENCY_HONORED_SINCE"]&.dump %>
   disabled: []
