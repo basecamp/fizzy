@@ -16,7 +16,7 @@ module Deployment
 
     def read(&blk)
       if context.fresh_after_position
-        FreshAfter.synchronously { read_after_own_writes(&blk) }
+        FreshAfter.synchronously { read_after_own_writes { reload_account; blk.call } }
       else
         super
       end
@@ -57,6 +57,13 @@ module Deployment
       def read_checked_primary(&blk)
         context.answer primary_freshness, from: :primary
         read_from_primary(&blk)
+      end
+
+      # AccountSlug::Extractor found the request's account before this resolver ran, on a connection nobody
+      # checked; outside the primary datacenter, before a replica wait let the write in. The answer covers every
+      # read in the request, so the account is read again on the connection that answers.
+      def reload_account
+        Current.account&.reload
       end
 
       def primary_freshness

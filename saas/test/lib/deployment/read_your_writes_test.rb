@@ -49,6 +49,15 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
     assert_nil request(:post, "HTTP_AUTHORIZATION" => "Basic Y2xpZW50OnNlY3JldA==").headers[FreshAfter::HEADER]
   end
 
+  test "a write the app let through unauthenticated answers no token, whatever credential it carried" do
+    in_primary_datacenter
+
+    assert_nil request(:post, authenticated: false).headers[FreshAfter::HEADER]
+    assert_nil request(:post, authenticated: false, **BROWSER, "HTTP_COOKIE" => "session_token=#{signed_session_token}").headers[FreshAfter::HEADER]
+    assert_equal 0, counted(:fresh_after_minted_total, carrier: :header).to_i
+    assert_equal 0, counted(:fresh_after_minted_total, carrier: :cookie).to_i
+  end
+
   test "a token minted in one account, echoed in another, is ignored and the read goes on as usual" do
     FreshAfter::ReplicaCheck.expects(:new).never
 
@@ -72,6 +81,20 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
     assert_equal :reading, response.role
     assert_equal :fresh, response.freshness
     assert_equal 1, counted(:fresh_after_reads_total, freshness: :fresh, source: :replica, carrier: :header)
+  end
+
+  test "a tokened read reads the request's account again, on the connection it answers from" do
+    account = accounts(:"37s")
+    found_before_the_check = Account.find(account.id)
+    account.update_column :name, "37signals, renamed"
+    name = nil
+
+    response = Current.set(account: found_before_the_check) do
+      request(:get, FreshAfter::HEADER => minted_token) { name = Current.account.name }
+    end
+
+    assert_equal :fresh, response.freshness
+    assert_equal "37signals, renamed", name
   end
 
   test "HEAD is honored like GET" do
@@ -330,7 +353,7 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
     response = request(:post, **BROWSER, "HTTP_COOKIE" => "session_token=#{signed_session_token}")
 
     assert_match FreshAfter::TOKEN_FORMAT, response.headers[FreshAfter::HEADER]
-    assert_equal 1, counted(:fresh_after_minted_total, carrier: :cookie)
+    assert_equal 1, counted(:fresh_after_minted_total, carrier: :cookie).to_i
   end
 
   private
@@ -340,17 +363,21 @@ class Deployment::ReadYourWritesTest < ActiveSupport::TestCase
     CLIENT = { "fizzy.external_account_id" => 897362094, "HTTP_AUTHORIZATION" => "Bearer client-a" }
     BROWSER = { "HTTP_AUTHORIZATION" => nil }
 
-    def request(method, status: 200, env: {}, **headers, &action)
+    # The app authenticates the request, as Authentication does, unless it's told the request is anonymous.
+    def request(method, status: 200, authenticated: true, env: {}, **headers, &action)
       env = base_env(method).merge(CLIENT, headers.transform_keys { rack_header_key(it) }, env)
       role = nil
 
       app = ->(_env) do
         role = ApplicationRecord.current_role
+        Current.identity = identities(:david) if authenticated
         action&.call
         [ status, ActionDispatch::Response.create.headers, [] ]
       end
 
-      _status, response_headers, _body = ActiveRecord::Middleware::DatabaseSelector.new(app, Resolver, Context, delay: 0.seconds).call(env)
+      _status, response_headers, _body = Current.set(identity: nil) do
+        ActiveRecord::Middleware::DatabaseSelector.new(app, Resolver, Context, delay: 0.seconds).call(env)
+      end
       Response.new(role, response_headers, env[FreshAfter::FRESHNESS_ENV])
     end
 

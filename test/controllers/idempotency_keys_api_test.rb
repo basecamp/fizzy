@@ -221,6 +221,20 @@ class IdempotencyKeysApiTest < ActionDispatch::IntegrationTest
     assert_equal "true", response.headers["Idempotent-Replayed"]
   end
 
+  test "a resent toggle on a draft, which records no event, doesn't toggle back either" do
+    card = cards(:logo)
+    card.update_column :status, "drafted"
+    assignee = card.board.users.active.find { !card.assigned_to?(it) }
+
+    2.times do
+      post card_assignments_path(card, format: :json), params: { assignee_id: assignee.id }, as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" }
+      assert_response :no_content
+    end
+
+    assert card.reload.assigned_to?(assignee)
+    assert_equal "true", response.headers["Idempotent-Replayed"]
+  end
+
   test "a resent bodiless create answers with the first status, and runs once" do
     card = cards(:logo)
 

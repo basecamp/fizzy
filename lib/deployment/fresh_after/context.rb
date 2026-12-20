@@ -101,9 +101,12 @@ module Deployment
 
         # Every successful write mints, whether or not it wrote SQL: a resent PUT whose first attempt landed
         # writes nothing, and still needs a token covering the commit that did. A redirect counts as success,
-        # since that is how a browser's form answers. Writes happen only in the primary datacenter.
+        # since that is how a browser's form answers. Writes happen only in the primary datacenter. Only a write
+        # the app authenticated mints: the binding goes by the credential's presence, decided before the app
+        # runs, so without this a made-up Bearer on a write that allows anonymous access (an unsubscribe, a
+        # join code) would mint a token anyone could echo onto the replica check.
         def mint_fresh_after(status)
-          if minting_write?(status) && FreshAfter.enabled? && fresh_after_binding
+          if minting_write?(status) && FreshAfter.enabled? && fresh_after_binding && Current.identity
             ApplicationRecord.connected_to(role: ActiveRecord.writing_role) { FreshAfter.mint(ApplicationRecord.lease_connection, binding: fresh_after_binding) }.tap do |token|
               FreshAfter.instrument :minted, carrier: fresh_after_binding.source == :session ? :cookie : :header if token
             end
