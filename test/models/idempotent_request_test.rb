@@ -49,6 +49,41 @@ class IdempotentRequestTest < ActiveSupport::TestCase
     assert_nil attempt.start
   end
 
+  test "an action that refuses the request after a write committed leaves the outcome unknown" do
+    first = attempt
+    first.start
+
+    assert_difference -> { Comment.count }, +1 do
+      first.run { @recording.comments.create! body: "Committed", creator: users(:kevin); answer(status: 422) }
+      assert_raises(IdempotentRequest::OutcomeUnknown) { attempt.start }
+    end
+  end
+
+  test "an action that refuses the request after its recorded writes committed leaves the outcome unknown" do
+    first = attempt
+    first.start
+    first.run { first.record { @recording.comments.create! body: "Committed", creator: users(:kevin) }; answer(status: 409) }
+
+    assert_raises(IdempotentRequest::OutcomeUnknown) { attempt.start }
+  end
+
+  test "an action that refuses the request after its writes rolled back lets its key go" do
+    first = attempt
+    first.start
+
+    assert_no_difference -> { Comment.count } do
+      first.run do
+        ApplicationRecord.transaction do
+          @recording.comments.create! body: "Rolled back", creator: users(:kevin)
+          raise ActiveRecord::Rollback
+        end
+        answer(status: 422)
+      end
+    end
+
+    assert_nil attempt.start
+  end
+
   test "an action that fails outside its recorded writes leaves the outcome unknown, for good" do
     first = attempt
     first.start
@@ -130,6 +165,14 @@ class IdempotentRequestTest < ActiveSupport::TestCase
     assert_raises(IdempotentRequest::Expired) { attempt(key: key).start }
   end
 
+  test "a key dated up to the window ahead is taken, and one dated further ahead is refused before it runs" do
+    freeze_time
+
+    assert_nil attempt(key: uuid_v7(at: IdempotentRequest.window.from_now)).start
+    error = assert_raises(IdempotentRequest::Key::Invalid) { attempt(key: uuid_v7(at: IdempotentRequest.window.from_now + 1.second)).start }
+    assert_equal "This key is dated more than #{IdempotentRequest.window.inspect} ahead. Check the clock that minted it.", error.message
+  end
+
   test "a marker past its lifetime is forgotten, and the key's next attempt runs" do
     attempt.then { finish it }
     travel IdempotentRequest.window + IdempotentRequest::Key::FUTURE_SKEW + 1.second
@@ -151,6 +194,31 @@ class IdempotentRequestTest < ActiveSupport::TestCase
     attempt.then { finish it }
 
     assert_raises(IdempotentRequest::KeyReused) { attempt(request_digest: IdempotentRequest.digest([ "other" ])).start }
+  end
+
+  test "a different request under the same key is refused when only the formats, media type or unparsed body differ" do
+    attempt(request_digest: "new", legacy_request_digest: "legacy").then { finish it }
+
+    assert_raises(IdempotentRequest::KeyReused) { attempt(request_digest: "other", legacy_request_digest: "legacy").start }
+    assert_equal created, attempt(request_digest: "new", legacy_request_digest: "legacy").start
+  end
+
+  test "a marker from before the digest counted formats, media type and unparsed body answers a resend by its legacy digest" do
+    old = attempt(request_digest: "legacy")
+    old.start
+    old.run { old.record { @recording }; created }
+    IdempotentRequest.store.replace marker_key(old), stored_marker(old).except("request_digest"), owner: stored_marker(old)["owner"], expires_in: 1.hour
+
+    assert_equal created, attempt(request_digest: "new", legacy_request_digest: "legacy").start
+    assert_raises(IdempotentRequest::KeyReused) { attempt(request_digest: "new", legacy_request_digest: "other").start }
+  end
+
+  test "a marker keeps the legacy digest where a server still running the old code reads it" do
+    first = attempt(request_digest: "new", legacy_request_digest: "legacy")
+    finish first
+
+    assert_equal "legacy", stored_marker(first)["digest"]
+    assert_equal "new", stored_marker(first)["request_digest"]
   end
 
   test "a marker the store lost between a refused claim and its read is unavailable, not a run" do
@@ -195,7 +263,15 @@ class IdempotentRequestTest < ActiveSupport::TestCase
       IdempotentRequest::Answer.new(status:, location:, record_id:, replayable:)
     end
 
-    def attempt(key: "k-1", action: "cards#create", scope: [ 1, 2, "session" ], request_digest: IdempotentRequest.digest([ "same" ]))
-      IdempotentRequest.new key: IdempotentRequest::Key.new(key), action: action, scope: scope, request_digest: request_digest
+    def attempt(key: "k-1", action: "cards#create", scope: [ 1, 2, "session" ], request_digest: IdempotentRequest.digest([ "same" ]), legacy_request_digest: nil)
+      IdempotentRequest.new key: IdempotentRequest::Key.new(key), action: action, scope: scope, request_digest: request_digest, legacy_request_digest: legacy_request_digest
+    end
+
+    def marker_key(attempt)
+      attempt.instance_variable_get(:@marker_key)
+    end
+
+    def stored_marker(attempt)
+      IdempotentRequest.store.read(marker_key(attempt))
     end
 end

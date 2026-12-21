@@ -5,11 +5,12 @@
 #
 # window: W, in seconds. IDEMPOTENCY_WINDOW overrides it. Each key's marker
 # lives this long (plus five minutes for clocks running ahead, or until W past
-# the stamp of a UUIDv7 key stamped further ahead), and a UUIDv7 key minted
-# longer ago than W is refused without running (410). Lengthening
+# the stamp of a UUIDv7 key stamped further ahead: up to 2W for one stamped W
+# ahead, the most a key may be stamped ahead, 400 beyond), and a UUIDv7 key
+# minted longer ago than W is refused without running (410). Lengthening
 # it covers clients that resend later (an app killed and reopened), at the
 # cost of rows in Solid Cache, and keeps a crashed attempt's "outcome unknown"
-# answer around longer. It must stay under Solid Cache's max_age
+# answer around longer. Twice it must stay under Solid Cache's max_age
 # (config/cache.yml), which would otherwise drop markers early.
 #
 # Raising it makes keys whose markers have already expired acceptable again,

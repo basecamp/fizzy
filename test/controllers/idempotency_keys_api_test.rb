@@ -149,6 +149,19 @@ class IdempotencyKeysApiTest < ActionDispatch::IntegrationTest
     assert_refused :gone, "idempotency_key_expired"
   end
 
+  test "a dated key up to the window ahead is honored, and one dated further ahead is refused without running" do
+    freeze_time
+
+    create_card key: uuid_v7(at: IdempotentRequest.window.from_now)
+    assert_response :created
+
+    assert_no_difference -> { Card.count } do
+      create_card key: uuid_v7(at: IdempotentRequest.window.from_now + 1.second)
+    end
+    assert_refused :bad_request, "idempotency_key_invalid"
+    assert_equal "This key is dated more than #{IdempotentRequest.window.inspect} ahead. Check the clock that minted it.", response.parsed_body["error"]
+  end
+
   test "a dated key minted before the action honored keys is refused when there's no marker for it" do
     with_idempotency_settings honored_since: 1.minute.ago do
       assert_no_difference -> { Card.count } do
@@ -307,6 +320,47 @@ class IdempotencyKeysApiTest < ActionDispatch::IntegrationTest
       params: { webhook: { name: "Hook", url: "not a url" } }
     assert_response :unprocessable_entity
     assert_nil response.headers["Idempotent-Replayed"]
+  end
+
+  test "an action that answers 422 after a write committed leaves the outcome unknown, and doesn't write again" do
+    card = cards(:logo)
+    assignee = card.board.users.active.find { !card.assigned_to?(it) }
+    # The assignment saves, but the action takes it for one that didn't, and refuses the request.
+    Assignment.any_instance.stubs(:persisted?).returns(false)
+
+    assert_difference -> { card.assignments.count }, +1 do
+      post card_assignments_path(card, format: :json), params: { assignee_id: assignee.id }, as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" }
+      assert_response :unprocessable_entity
+
+      Assignment.any_instance.unstub(:persisted?)
+      post card_assignments_path(card, format: :json), params: { assignee_id: assignee.id }, as: :json, env: bearer, headers: { "Idempotency-Key" => "k-1" }
+      assert_refused :conflict, "idempotency_outcome_unknown"
+    end
+    assert card.reload.assigned_to?(assignee)
+  end
+
+  test "the same key with another unparsed body, media type or Accept is a different request" do
+    card = cards(:logo)
+
+    post card_pin_path(card, format: :json), params: "one", env: bearer, headers: { "Content-Type" => "text/plain", "Idempotency-Key" => "k-1" }
+    assert_response :success
+    post card_pin_path(card, format: :json), params: "one", env: bearer, headers: { "Content-Type" => "text/plain", "Idempotency-Key" => "k-1" }
+    assert_equal "true", response.headers["Idempotent-Replayed"]
+    post card_pin_path(card, format: :json), params: "two", env: bearer, headers: { "Content-Type" => "text/plain", "Idempotency-Key" => "k-1" }
+    assert_refused :unprocessable_entity, "idempotency_key_reused"
+
+    assert_difference -> { Card.count }, +2 do
+      create_card key: "k-2"
+      post board_cards_path(@board, format: :json), params: { card: { title: "Get magic supplies" } }, env: bearer, headers: { "Idempotency-Key" => "k-2" }
+      assert_refused :unprocessable_entity, "idempotency_key_reused"
+
+      post board_cards_path(@board), params: { card: { title: "Accept" } }.to_json, env: bearer,
+        headers: { "Content-Type" => "application/json", "Accept" => "application/json", "Idempotency-Key" => "k-3" }
+      assert_response :created
+      post board_cards_path(@board), params: { card: { title: "Accept" } }.to_json, env: bearer,
+        headers: { "Content-Type" => "application/json", "Accept" => "application/json, text/html", "Idempotency-Key" => "k-3" }
+      assert_refused :unprocessable_entity, "idempotency_key_reused"
+    end
   end
 
   test "a created record is shown again on a resend" do
