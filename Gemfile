@@ -34,7 +34,7 @@ gem "rqrcode"
 gem "rouge"
 gem "jbuilder"
 gem "lexxy", "1.0.4"
-gem "image_processing", "~> 2.2"
+gem "image_processing", "~> 2.3"
 gem "ruby-vips", require: false # image_processing 2 no longer depends on it; Active Storage loads it itself
 gem "platform_agent"
 gem "aws-sdk-s3", require: false
