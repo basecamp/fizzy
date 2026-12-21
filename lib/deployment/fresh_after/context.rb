@@ -104,7 +104,8 @@ module Deployment
         # since that is how a browser's form answers. Writes happen only in the primary datacenter. Only a write
         # the app authenticated mints: the binding goes by the credential's presence, decided before the app
         # runs, so without this a made-up Bearer on a write that allows anonymous access (an unsubscribe, a
-        # join code) would mint a token anyone could echo onto the replica check.
+        # join code) would mint a token anyone could echo onto the replica check. A write that skips its token
+        # (FreshAfterTokens#skip_fresh_after), a beacon, mints nothing.
         def mint_fresh_after(status)
           if minting_write?(status) && FreshAfter.enabled? && fresh_after_binding && Current.identity
             ApplicationRecord.connected_to(role: ActiveRecord.writing_role) { FreshAfter.mint(ApplicationRecord.lease_connection, binding: fresh_after_binding) }.tap do |token|
@@ -117,7 +118,7 @@ module Deployment
         end
 
         def minting_write?(status)
-          writing? && (200..399).cover?(status) && DatabaseResolver.in_primary_datacenter?
+          writing? && (200..399).cover?(status) && !@request.env[SKIP_ENV] && DatabaseResolver.in_primary_datacenter?
         end
 
         def writing?

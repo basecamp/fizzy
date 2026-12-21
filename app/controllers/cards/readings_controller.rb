@@ -1,6 +1,9 @@
 class Cards::ReadingsController < ApplicationController
   include CardScoped
 
+  # The card page's beacon marks it read whenever the page shows. Nothing the browser reads next waits on that.
+  skip_fresh_after only: :create, if: -> { request.format.turbo_stream? }
+
   def create
     @notification = @card.read_by(Current.user)
     record_board_access
