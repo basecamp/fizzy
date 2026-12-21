@@ -45,6 +45,8 @@ module Deployment
     # Rack env key the resolver's context and the response middleware share.
     FRESHNESS_ENV = "fizzy.fresh_after.freshness"
     CARRIER_ENV = "fizzy.fresh_after.carrier"
+    # Set by a controller's skip_fresh_after (FreshAfterTokens): the write's response mints no token.
+    SKIP_ENV = "fizzy.fresh_after.skip"
 
     Binding = Data.define(:purpose, :source)
 

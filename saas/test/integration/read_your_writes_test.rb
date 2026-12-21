@@ -4,6 +4,7 @@ require "test_helper"
 # and the read that echoes its token. Deployment::ReadYourWritesTest covers the resolver's choices one by one.
 class ReadYourWritesTest < ActionDispatch::IntegrationTest
   FreshAfter = Deployment::FreshAfter
+  TURBO_STREAM_ACCEPT = "text/vnd.turbo-stream.html, text/html, application/xhtml+xml" # What @rails/request.js sends
 
   setup do
     FreshAfter::PrimaryFallbackBreaker.reset
@@ -67,6 +68,43 @@ class ReadYourWritesTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal "fresh", response.headers[FreshAfter::FRESHNESS_HEADER]
     assert_includes response.headers["Vary"], FreshAfter::HEADER
+  end
+
+  test "a card page's read beacon mints no token, and leaves the cookie an earlier write set" do
+    sign_in_as :kevin
+    post board_cards_path(boards(:writebook))
+    token = cookies[FreshAfter::COOKIE]
+    assert_match FreshAfter::TOKEN_FORMAT, token
+
+    minted = 0
+    ActiveSupport::Notifications.subscribed(->(*) { minted += 1 }, "minted.fresh_after") do
+      post card_reading_path(cards(:logo)), headers: { "Accept" => TURBO_STREAM_ACCEPT }
+    end
+
+    assert_response :success
+    assert_equal "text/vnd.turbo-stream.html", response.media_type
+    assert notifications(:logo_assignment_kevin).reload.read?, "the beacon marked the card read"
+    assert_equal 0, minted
+    assert_nil response.headers[FreshAfter::HEADER]
+    assert_nil set_cookie, "the beacon neither replaces nor clears the cookie"
+    assert_equal token, cookies[FreshAfter::COOKIE]
+  end
+
+  test "marking a card unread still mints a token" do
+    sign_in_as :kevin
+
+    delete card_reading_path(cards(:logo)), headers: { "Accept" => TURBO_STREAM_ACCEPT }
+
+    assert_response :success
+    assert_match FreshAfter::TOKEN_FORMAT, response.headers[FreshAfter::HEADER]
+    assert_match FreshAfter::TOKEN_FORMAT, set_cookie.to_s[/\A#{FreshAfter::COOKIE}=([^;]+)/, 1]
+  end
+
+  test "an API client's mark-read of a card still answers a token" do
+    post card_reading_path(cards(:logo), format: :json), env: bearer(:davids_api_token)
+
+    assert_response :created
+    assert_match FreshAfter::TOKEN_FORMAT, response.headers[FreshAfter::HEADER]
   end
 
   test "a stale answer is kept out of every cache and can't be revalidated" do
