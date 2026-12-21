@@ -143,13 +143,15 @@ Idempotency-Key: "01941f29-7c8e-7b3a-9d4f-2a6c8e1b5f30"
 - **The key** is a quoted string of 1 to 255 printable ASCII characters, as the
   [Idempotency-Key draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)
   describes it. The same characters unquoted, without spaces, are the same key. Keys are compared exactly. A
-  key we can't read, or a UUIDv7 stamped more than a day ahead of our clock, answers `400 Bad Request` with
-  `"code": "idempotency_key_invalid"`, and nothing is created.
+  key we can't read answers `400 Bad Request` with `"code": "idempotency_key_invalid"`, and nothing is
+  created.
 - **A key is yours alone**: it belongs to the user making the request, in that account, through that app or
   access token, for that kind of create.
 - **Keys last an hour.** A UUIDv7 key minted more than an hour ago is refused with `410 Gone` and
   `"code": "idempotency_key_expired"`, and nothing is created, so a late resend can never make a second
-  record. A key that isn't a UUIDv7 is remembered for the hour too, but a resend after that is taken as a new
+  record. One dated more than an hour ahead of our clock, from a clock that's badly wrong, is refused with
+  `400 Bad Request` and `"code": "idempotency_key_invalid"`, and nothing is created: fix the clock, or send
+  a key that isn't a UUIDv7. A key that isn't a UUIDv7 is remembered for the hour too, but a resend after that is taken as a new
   create. If you've been offline longer than an hour, check whether the create landed and create only what's
   missing, under a new key.
 - **How you know it's honored**: where Fizzy advertises keys, every response says so with
@@ -173,13 +175,15 @@ Idempotency-Key: "01941f29-7c8e-7b3a-9d4f-2a6c8e1b5f30"
   request acted on, you get `404 Not Found` or `403 Forbidden` instead.
 - **A request that was refused** with a `4xx` before it began to act, such as on a validation failure or a
   record you can't see, did nothing, so its key is free: a resend under it runs again. A refusal found only
-  once it had begun, such as a missing record named in the body, leaves its outcome unknown instead (below).
+  once it had begun, such as a missing record named in the body, or a `4xx` answered after the request had
+  already saved something, leaves its outcome unknown instead (below).
 - **A resend while the first request is still being processed** answers `409 Conflict` with
   `Retry-After: 1` and `"code": "idempotency_in_progress"`. Wait and send it again.
 - **A resend after a first request that ended without a known outcome**, such as one that failed after it
   began to act, answers `409 Conflict` with `"code": "idempotency_outcome_unknown"` and no
   `Retry-After`. Nothing is done. Don't resend it: check whether the create landed.
-- **The same key with a different request**, such as another body or another board, answers
+- **The same key with a different request**, such as another body, another board, another `Content-Type`
+  or another `Accept`, answers
   `422 Unprocessable Entity` with `"code": "idempotency_key_reused"`. Nothing is created.
 - **When we can't check keys**, a request that carries one answers `503 Service Unavailable` with
   `Retry-After` and `"code": "idempotency_unavailable"`, and nothing is created. Send it again under the same

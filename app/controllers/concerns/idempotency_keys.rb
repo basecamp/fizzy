@@ -119,8 +119,9 @@ module IdempotencyKeys
     end
 
     def honoring_idempotency_key
+      request_digest, legacy_request_digest = idempotent_request_digests
       @idempotent_request = IdempotentRequest.new key: IdempotentRequest::Key.parse(request.headers[KEY_HEADER]), action: idempotent_action,
-        scope: [ Current.account&.id, Current.identity.id, idempotency_client ], request_digest: idempotent_request_digest
+        scope: [ Current.account&.id, Current.identity.id, idempotency_client ], request_digest: request_digest, legacy_request_digest: legacy_request_digest
 
       if answer = @idempotent_request.start
         replay_idempotent answer
@@ -198,11 +199,19 @@ module IdempotencyKeys
       "#{controller_path}##{action_name}"
     end
 
-    # The method, the route's path parameters, the query and the body, so a resend matches and a
-    # different request under the same key doesn't. Files count by their bytes.
-    def idempotent_request_digest
-      IdempotentRequest.digest [ request.request_method, request.path_parameters, \
-        digestible(request.query_parameters), digestible(request.request_parameters) ]
+    # The method, the route's path parameters, the query, the formats asked for, the body's media type
+    # and the body, so a resend matches and a different request under the same key doesn't: respond_to
+    # may pick any of the formats asked for, not just the first. Files count by their bytes, and so
+    # does a body Rails doesn't parse into parameters.
+    #
+    # And the legacy digest, of the method, path parameters, query and parsed body alone, which
+    # markers written before the rest counted have (IdempotentRequest#same_request?).
+    def idempotent_request_digests
+      query, body = digestible(request.query_parameters), digestible(request.request_parameters)
+
+      [ IdempotentRequest.digest([ request.request_method, request.path_parameters, query, \
+          request.formats.map(&:to_s), request.media_type, body, unparsed_body_digest ]),
+        IdempotentRequest.digest([ request.request_method, request.path_parameters, query, body ]) ]
     end
 
     def digestible(value)
@@ -212,6 +221,23 @@ module IdempotencyKeys
       when ActionDispatch::Http::UploadedFile
         { filename: value.original_filename, content_type: value.content_type, sha256: Digest::SHA256.file(value.path).hexdigest }
       else value
+      end
+    end
+
+    def unparsed_body_digest
+      unless request.form_data? || ActionDispatch::Request.parameter_parsers.key?(request.content_mime_type&.symbol)
+        # Held once: after something has read the raw post, each call to request.body is a new
+        # StringIO, and reading a fresh one in the loop would never reach its end.
+        body = request.body
+        digest = Digest::SHA256.new
+        body.rewind
+
+        while chunk = body.read(1.megabyte)
+          digest << chunk
+        end
+
+        body.rewind
+        digest.hexdigest
       end
     end
 end

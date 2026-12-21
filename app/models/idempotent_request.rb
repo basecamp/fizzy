@@ -14,15 +14,16 @@
 #   runs.
 #
 # Reaching the action is the line. An attempt refused before it (an access check or a precondition
-# halting) lets its key go, as does an action that answers 4xx: it refused the request, and by this
-# app's convention made nothing. Past it, a failure is unknown, unless the action's writes ran in
-# +record+, whose transaction rolled them back before they finished: then nothing was made, and the
-# key goes too.
+# halting) lets its key go, as does an action that answers 4xx having committed no write: it refused
+# the request and made nothing. One that answers 4xx after a write committed made something a resend
+# would make again, so its outcome is unknown. Past the line, a failure is unknown too, unless the
+# action's writes ran in +record+, whose transaction rolled them back before they finished: then
+# nothing was made, and the key goes.
 #
-# A marker lives for the window W (config/idempotency.yml), plus the skew a dated key may run
-# ahead by, and is then forgotten. Forgetting is
-# safe because a UUIDv7 key carries its own age: one older than W is refused before anything runs,
-# so a key the store no longer holds can never create again. Any other key gets W and no more.
+# A marker lives for the window W (config/idempotency.yml), plus however far ahead its key is dated,
+# and is then forgotten. Forgetting is safe because a UUIDv7 key carries its own age: one older than
+# W is refused before anything runs, so a key the store no longer holds can never create again. One
+# dated more than W ahead is refused too, before it runs. Any other key gets W and no more.
 #
 # The store failing never lets a request run unguarded: claiming a key raises Unavailable, and the
 # request is refused.
@@ -96,8 +97,10 @@ class IdempotentRequest
       end
   end
 
-  def initialize(key:, action:, scope:, request_digest:)
-    @key, @action, @request_digest = key, action, request_digest
+  # +legacy_request_digest+ is the request's digest as markers written before it counted the formats,
+  # media type and unparsed body had it (IdempotencyKeys#idempotent_request_digests).
+  def initialize(key:, action:, scope:, request_digest:, legacy_request_digest: nil)
+    @key, @action, @request_digest, @legacy_request_digest = key, action, request_digest, legacy_request_digest
     @marker_key = "idempotency/#{Digest::SHA256.hexdigest(JSON.generate([ action, *scope, key.value ]))}"
     @owner, @started_at = SecureRandom.uuid, Time.current
     @expires_at = marker_expiry
@@ -107,6 +110,7 @@ class IdempotentRequest
   # an earlier attempt left, to answer with again. Raises when the request mustn't run.
   def start
     refuse_expired_key
+    refuse_key_dated_too_far_ahead
 
     if store.claim(@marker_key, marker(:in_progress), expires_in: remaining)
       @state = :claimed
@@ -122,11 +126,12 @@ class IdempotentRequest
   end
 
   # Runs the action, which returns the Answer it gave, and marks the key by it: done for success,
-  # let go for a refusal (4xx), unknown otherwise. An action that raises leaves the key unknown,
-  # unless its writes ran in +record+ and were rolled back before they finished.
+  # let go for a refusal (4xx) that committed no write, unknown otherwise. An action that raises
+  # leaves the key unknown, unless its writes ran in +record+ and were rolled back before they
+  # finished.
   def run
     @state = :running
-    yield.tap { answered it }
+    noting_commits { yield }.tap { answered it }
   rescue StandardError
     @state == :rolled_back ? abandon : interrupted
     raise
@@ -155,8 +160,8 @@ class IdempotentRequest
     delegate :store, :window, to: :class
 
     # Outlives every attempt the key can still be taken for. A dated key is taken until W past its
-    # stamp, which may be up to Key::FUTURE_SKEW ahead of now, or further for a key stamped ahead of
-    # that: undated now, it is dated, and taken, until W past its stamp. An undated key gets W.
+    # stamp, which may be up to Key::FUTURE_SKEW ahead of now, or further, up to W, for a key stamped
+    # ahead of that: undated now, it is dated, and taken, until W past its stamp. An undated key gets W.
     def marker_expiry
       [ @started_at + window + Key::FUTURE_SKEW, (key.stamped_at + window if key.stamped_at) ].compact.max
     end
@@ -165,6 +170,14 @@ class IdempotentRequest
       if key.minted_at&.before?(window.ago)
         count :expired
         raise Expired, "This key was minted more than #{window.inspect} ago"
+      end
+    end
+
+    # A key's stamp decides how long its marker must last (+marker_expiry+). One stamped more than W
+    # ahead came from a clock too wrong to keep a marker for, and is refused before it runs.
+    def refuse_key_dated_too_far_ahead
+      if key.stamped_at&.after?(window.from_now)
+        raise Key::Invalid, "This key is dated more than #{window.inspect} ahead. Check the clock that minted it."
       end
     end
 
@@ -186,7 +199,7 @@ class IdempotentRequest
 
     def outcome_of(previous)
       case
-      when previous["digest"] != @request_digest
+      when !same_request?(previous)
         count :reused
         raise KeyReused, "This key was sent before with a different request"
       when previous["state"] == "done" && previous["replayable"]
@@ -203,10 +216,46 @@ class IdempotentRequest
       end
     end
 
+    # A marker from before the digest counted formats, media type and unparsed body has only the
+    # legacy digest, so an honest resend across the deploy still matches it. Remove this, and the
+    # legacy digest the marker keeps for servers still running the old code, once those markers are
+    # gone and rolling back past this change is off the table: a day and W after it deployed, the
+    # longest an old marker could live.
+    def same_request?(previous)
+      if previous.key?("request_digest")
+        previous["request_digest"] == @request_digest
+      else
+        previous["digest"] == (@legacy_request_digest || @request_digest)
+      end
+    end
+
+    # Notes whether a write the action made committed: one outside a transaction commits as it runs,
+    # one inside a transaction commits with it, and one a rollback undid never did. Only this request's
+    # own writes count; the subscription sees every thread's. The marker's own writes come before and
+    # after, not during.
+    def noting_commits(&action)
+      context = ActiveSupport::IsolatedExecutionState.context
+      noting = ->(*, payload) { note_commit(payload) if ActiveSupport::IsolatedExecutionState.context.equal?(context) }
+
+      ActiveSupport::Notifications.subscribed(noting, "sql.active_record", &action)
+    end
+
+    def note_commit(payload)
+      if !payload[:cached] && !payload[:exception] && payload[:connection]&.write_query?(payload[:sql])
+        transaction = payload[:connection].current_transaction
+
+        if transaction.joinable?
+          transaction.after_commit { @committed = true }
+        else
+          @committed = true
+        end
+      end
+    end
+
     def answered(answer)
       case answer.status
       when 200...400 then complete(answer)
-      when 400...500 then abandon
+      when 400...500 then @committed ? interrupted : abandon
       else interrupted
       end
     end
@@ -236,7 +285,8 @@ class IdempotentRequest
     end
 
     def marker(state, **details)
-      { "state" => state.to_s, "owner" => @owner, "digest" => @request_digest, "started_at" => @started_at.to_f, **details.stringify_keys }
+      { "state" => state.to_s, "owner" => @owner, "request_digest" => @request_digest, "digest" => @legacy_request_digest || @request_digest,
+        "started_at" => @started_at.to_f, **details.stringify_keys }
     end
 
     def remaining
