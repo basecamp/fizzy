@@ -236,11 +236,14 @@
       outline: none;
     }
 
+    > summary::before {
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
     @supports selector(::details-content) {
       > summary::before,
       > summary:dir(rtl)::before {
-        -webkit-print-color-adjust: exact;
-        print-color-adjust: exact;
         transform: rotate(90deg);
       }
     }
