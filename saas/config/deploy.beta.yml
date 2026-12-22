@@ -121,8 +121,8 @@ accessories:
       otel_scrape_enabled: true
     options:
       publish:
-        - 80:80
-        - 443:443
+        - "0.0.0.0:80:80"
+        - "0.0.0.0:443:443"
     volumes:
       - load-balancer:/home/kamal-proxy/.config/kamal-proxy
 
