@@ -229,6 +229,31 @@
     margin-block-start: 0;
   }
 
+  /* Paper can't be clicked, so print details blocks open where the browser allows it */
+  .lexxy-content details {
+    > summary {
+      background: none;
+      outline: none;
+    }
+
+    @supports selector(::details-content) {
+      > summary::before,
+      > summary:dir(rtl)::before {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+        transform: rotate(90deg);
+      }
+    }
+
+    &::details-content {
+      border-inline-start: 1px solid var(--color-ink-light);
+      content-visibility: visible;
+      margin-inline-start: 0.53em;
+      padding-block: 0.1em 0.25em;
+      padding-inline-start: calc(0.82em - 1px);
+    }
+  }
+
   /* Settings
   /* ------------------------------------------------------------------------ */
 
