@@ -82,7 +82,7 @@ class Account::Import < ApplicationRecord
 
   def cleanup
     destroy
-    account.destroy if failed?
+    account.incinerate if failed?
   end
 
   private
