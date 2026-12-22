@@ -74,6 +74,15 @@ env:
 
 proxy:
   ssl: true
+  run:
+    # Kamal 2.13 won't deploy to a proxy older than v0.10.5, and Kamal 2.12 would install v0.9.2.
+    # Changing this takes a `kamal proxy reboot`.
+    version: v0.10.5
+    options:
+      # The load balancers keep idle connections to this proxy open with no time limit, so don't close them
+      # from this end: a request could go down one that is closing. kamal-proxy's default is 60s.
+      # Changing this takes a `kamal proxy reboot`.
+      env: KAMAL_PROXY_IDLE_TIMEOUT=0
 
 registry:
   server: registry.37signals.com
