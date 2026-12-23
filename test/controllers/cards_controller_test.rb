@@ -249,6 +249,40 @@ class CardsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Big if true", card.description.to_plain_text
   end
 
+  test "create as JSON refuses an image signed_id that doesn't verify" do
+    assert_no_difference -> { Card.count } do
+      post board_cards_path(boards(:writebook)),
+        params: { card: { title: "My new card", image: uploaded_moon.attachable_sgid } },
+        as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal [ "must be a file, or the signed_id of an uploaded one" ], @response.parsed_body["image"]
+  end
+
+  test "update as JSON sets the image from an upload's signed_id" do
+    card = cards(:logo)
+
+    patch card_path(card), params: { card: { image: uploaded_moon.signed_id } }, as: :json
+
+    assert_response :success
+    assert_equal "moon.jpg", card.reload.image.filename.to_s
+  end
+
+  test "update as JSON refuses an image signed_id that doesn't verify, changing nothing" do
+    card = cards(:logo)
+    card.image.attach uploaded_moon
+
+    patch card_path(card), params: { card: { title: "Changed", image: "#{uploaded_moon.signed_id}x" } }, as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal [ "must be a file, or the signed_id of an uploaded one" ], @response.parsed_body["image"]
+
+    card.reload
+    assert_not_equal "Changed", card.title
+    assert_equal "moon.jpg", card.image.filename.to_s
+  end
+
   test "create as JSON with custom created_at" do
     custom_time = Time.utc(2024, 1, 15, 10, 30, 0)
 
@@ -343,4 +377,9 @@ class CardsControllerTest < ActionDispatch::IntegrationTest
 
     assert_not Card.exists?(card.id)
   end
+
+  private
+    def uploaded_moon
+      ActiveStorage::Blob.create_and_upload! io: file_fixture("moon.jpg").open, filename: "moon.jpg", content_type: "image/jpeg"
+    end
 end

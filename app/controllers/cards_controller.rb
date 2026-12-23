@@ -25,6 +25,8 @@ class CardsController < ApplicationController
       format.json do
         @card = idempotently { @board.cards.create! card_params.merge(creator: Current.user, status: "published") }
         render_created_card
+      rescue ActiveRecord::RecordInvalid => error
+        render json: error.record.errors, status: :unprocessable_entity
       end
     end
   end
@@ -41,6 +43,11 @@ class CardsController < ApplicationController
     respond_to do |format|
       format.turbo_stream
       format.json { render :show }
+    end
+  rescue ActiveRecord::RecordInvalid => error
+    respond_to do |format|
+      format.turbo_stream { head :unprocessable_entity }
+      format.json { render json: error.record.errors, status: :unprocessable_entity }
     end
   end
 
