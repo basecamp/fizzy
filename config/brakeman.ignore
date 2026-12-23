@@ -3,13 +3,13 @@
     {
       "warning_type": "SQL Injection",
       "warning_code": 0,
-      "fingerprint": "028e6917b7f8f7e7bb66131c37587e29fe32b08195ca27ba64f798e76b7ecc0e",
+      "fingerprint": "19f46d9a149e9a80f7997fe0e58188ae4866fd0a69247b734b66d950242e9f31",
       "check_name": "SQL",
       "message": "Possible SQL injection",
       "file": "lib/active_search/store_adapters/mysql_sharded.rb",
-      "line": 69,
+      "line": 60,
       "link": "https://brakemanscanner.org/docs/warning_types/sql_injection/",
-      "code": "Arel.sql(\"MATCH(#{[\"account_key\", \"content\", \"title\"].map do\n \"#{model.connection.quote_table_name(model.table_name)}.#{model.connection.quote_column_name(:BRAKEMAN_SAFE_LITERAL)}\"\n end.join(\", \")}) AGAINST(#{model.connection.quote(query_context.query.to_s)} IN BOOLEAN MODE)\")",
+      "code": "Arel.sql(\"MATCH(#{[\"account_key\", \"content\", \"title\"].map do\n \"#{model.connection.quote_table_name(model.table_name)}.#{model.connection.quote_column_name(:BRAKEMAN_SAFE_LITERAL)}\"\n end.join(\", \")}) AGAINST(#{model.connection.quote(boolean_query_for(parse_search_terms(query_context.query), routing, :dominant_account => dominant_account?(model, routing)))} IN BOOLEAN MODE)\")",
       "render_path": null,
       "location": {
         "type": "method",

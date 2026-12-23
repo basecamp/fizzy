@@ -35,7 +35,7 @@ module ActiveSearch
             { total: total, results: results }
           end
 
-          # This query_context is unstemmed: build_raw_query stemmed a copy for MATCH.
+          # This query_context is unstemmed: apply_search stems a copy for MATCH.
           def extract_record_highlights(record, query_context, source_record = nil)
             terms = query_context.query
             return {} unless query_context.highlight_opts && terms.present?
