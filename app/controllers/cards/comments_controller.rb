@@ -19,6 +19,11 @@ class Cards::CommentsController < ApplicationController
       format.turbo_stream
       format.json { render_created_comment }
     end
+  rescue ActiveRecord::RecordInvalid => error
+    respond_to do |format|
+      format.turbo_stream { head :unprocessable_entity }
+      format.json { render json: error.record.errors, status: :unprocessable_entity }
+    end
   end
 
   def show
@@ -33,6 +38,11 @@ class Cards::CommentsController < ApplicationController
     respond_to do |format|
       format.turbo_stream
       format.json { render :show }
+    end
+  rescue ActiveRecord::RecordInvalid => error
+    respond_to do |format|
+      format.turbo_stream { head :unprocessable_entity }
+      format.json { render json: error.record.errors, status: :unprocessable_entity }
     end
   end
 
