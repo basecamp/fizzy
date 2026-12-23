@@ -23,11 +23,10 @@ class Storage::NoReuseTest < ActiveSupport::TestCase
     card1.image.attach(blob)
     assert card1.image.attached?
 
-    # Second attachment of same blob fails
+    # Second attachment of same blob fails validation (VerifiedSignedIds), so it isn't saved
     card2 = @board.cards.create!(title: "Card 2", creator: users(:david))
-    assert_raises ActiveRecord::RecordNotSaved do
-      card2.image.attach(blob)
-    end
+    assert_not card2.image.attach(blob)
+    assert_equal [ "cannot reuse blob in tracked storage context" ], card2.errors[:image]
 
     # Verify only one attachment exists for this blob
     assert_equal 1, ActiveStorage::Attachment.where(blob_id: blob.id).count
@@ -147,9 +146,8 @@ class Storage::NoReuseTest < ActiveSupport::TestCase
       content_type: "image/png"
 
     card = other_board.cards.create!(title: "Card", creator: users(:david))
-    assert_raises ActiveRecord::RecordNotSaved do
-      card.image.attach(blob)
-    end
+    assert_not card.image.attach(blob)
+    assert_equal [ "blob account must match record account" ], card.errors[:image]
 
     # Verify attachment was not created (blob account doesn't match record account)
     assert_not card.reload.image.attached?
