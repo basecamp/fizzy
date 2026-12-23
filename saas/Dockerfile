@@ -62,8 +62,17 @@ RUN SECRET_KEY_BASE_DUMMY=1 \
     ACTIVE_STORAGE_DIRECT_UPLOAD_SECRET_ACCESS_KEY=placeholder \
     ./bin/rails assets:precompile
 
+# Run and own only the runtime files as a non-root user for security. Done here, by the uid the final
+# stage gives rails, because COPY --from keeps ownership: a chown after that COPY stores them all twice.
+RUN chown -R 1000:1000 db log storage tmp
+
 # Final stage for app image
 FROM base
+
+# Create the app's user before anything that changes per build, so this layer stays cached and a deploy
+# doesn't pull it again. No skeleton dotfiles: nothing here reads ~/.bashrc or ~/.profile, and
+# interactive shells still get /etc/bash.bashrc. The uid matches the chown in the build stage.
+RUN useradd rails --uid 1000 --create-home --skel /dev/null --shell /bin/bash
 
 # Install packages needed for deployment. No libvips, ffmpeg or mupdf-tools: every conversion runs
 # in the hotcell cell, whose image carries its own. Rails' active_storage/vips tolerates the missing
@@ -91,9 +100,6 @@ COPY --from=build /rails /rails
 # its sockets in it — which fails as EACCES when the accessory boots, with nothing here to say why.
 RUN mkdir -p /run/hotcell/active_storage && chown -R 10001:10001 /run/hotcell
 
-# Run and own only the runtime files as a non-root user for security
-RUN useradd rails --create-home --shell /bin/bash && \
-    chown -R rails:rails db log storage tmp
 USER rails:rails
 
 # Entrypoint prepares the database.
