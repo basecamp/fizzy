@@ -49,7 +49,13 @@ __Request:__
 
 __Response:__
 
-Returns `201 Created` on success.
+Returns `201 Created` on success, or `422 Unprocessable Entity` when `content` is blank or longer than 16 characters:
+
+```json
+{
+  "content": ["is too long (maximum is 16 characters)"]
+}
+```
 
 ## `DELETE /:account_slug/cards/:card_number/reactions/:reaction_id`
 
@@ -94,7 +100,7 @@ Adds a reaction to a comment.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `content` | string | Yes | The reaction text |
+| `content` | string | Yes | The reaction text (max 16 characters) |
 
 __Request:__
 
@@ -108,7 +114,13 @@ __Request:__
 
 __Response:__
 
-Returns `201 Created` on success.
+Returns `201 Created` on success, or `422 Unprocessable Entity` when `content` is blank or longer than 16 characters:
+
+```json
+{
+  "content": ["is too long (maximum is 16 characters)"]
+}
+```
 
 ## `DELETE /:account_slug/cards/:card_number/comments/:comment_id/reactions/:reaction_id`
 
