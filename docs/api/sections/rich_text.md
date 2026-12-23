@@ -87,3 +87,11 @@ Use the `attachable_sgid` from step 1 to embed the file in your rich text using 
 The `sgid` attribute should contain the `attachable_sgid` returned from the direct upload response. The `signed_id` doesn't work here: the request succeeds, but the attachment renders as a broken placeholder. The optional `caption` attribute is shown in place of the file's name.
 
 The `signed_id` is what a card's `image` takes, to set the card's header image from the same upload. A blob embedded in rich text can't also be used as a card's image, so upload the file again for that.
+
+An `image` that isn't a valid `signed_id` (the `attachable_sgid` in its place, say) is refused with `422 Unprocessable Entity`, and the card is left unchanged:
+
+```json
+{
+  "image": ["must be a file, or the signed_id of an uploaded one"]
+}
+```

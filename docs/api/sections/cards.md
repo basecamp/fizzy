@@ -164,7 +164,7 @@ Creates a new card in a board.
 | `title` | string | Yes | The title of the card |
 | `description` | string | No | Rich text description of the card |
 | `status` | string | No | Initial status: `published` (default), `drafted` |
-| `image` | file | No | Header image for the card |
+| `image` | file or string | No | Header image for the card: a file, or the `signed_id` of a [direct upload](rich_text.md) |
 | `tag_ids` | array | No | Array of tag IDs to apply to the card |
 | `created_at` | datetime | No | Override creation timestamp (ISO 8601 format) |
 | `last_active_at` | datetime | No | Override last activity timestamp (ISO 8601 format) |
@@ -197,7 +197,7 @@ Updates a card.
 | `title` | string | No | The title of the card |
 | `description` | string | No | Rich text description of the card |
 | `status` | string | No | Card status: `drafted`, `published` |
-| `image` | file | No | Header image for the card |
+| `image` | file or string | No | Header image for the card: a file, or the `signed_id` of a [direct upload](rich_text.md) |
 | `tag_ids` | array | No | Array of tag IDs to apply to the card |
 | `last_active_at` | datetime | No | Override last activity timestamp (ISO 8601 format) |
 
