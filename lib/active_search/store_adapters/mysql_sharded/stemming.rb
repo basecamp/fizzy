@@ -45,7 +45,7 @@ module ActiveSearch
             end
           end
 
-          def boolean_query_for(terms, routing, large_account: false)
+          def boolean_query_for(terms, routing, dominant_account: false)
             account_token = "+account#{routing}"
             user_expr =
               if terms.one?
@@ -61,7 +61,7 @@ module ActiveSearch
                 "+(#{parts.join(' ')})"
               end
 
-            if large_account
+            if dominant_account
               "#{user_expr} #{account_token}"
             else
               "#{account_token} #{user_expr}"

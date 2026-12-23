@@ -30,7 +30,7 @@ class ActiveSearch::StoreAdapters::MysqlShardedTest < ActiveSupport::TestCase
   test "boolean_query_for expands quoted phrases into longest-first boolean tokens without FTS quotes" do
     phrase_terms = @adapter.send(:parse_search_terms, %("STM 000042 G1"))
     assert_equal "+account123 +000042 +stm", @adapter.send(:boolean_query_for, phrase_terms, "123")
-    assert_equal "+000042 +stm +account123", @adapter.send(:boolean_query_for, phrase_terms, "123", large_account: true)
+    assert_equal "+000042 +stm +account123", @adapter.send(:boolean_query_for, phrase_terms, "123", dominant_account: true)
 
     mixed_terms = @adapter.send(:parse_search_terms, %(say "BC3 IOS 1D8B" now))
     assert_equal "+account123 +(say (+1d8b +bc3) now)", @adapter.send(:boolean_query_for, mixed_terms, "123")

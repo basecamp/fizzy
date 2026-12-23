@@ -37,8 +37,8 @@ module ActiveSearch
         # Must match the FULLTEXT index exactly, or MATCH raises.
         FULLTEXT_COLUMNS = %w[account_key content title].freeze
         PHRASE_COLUMNS = %w[title content].freeze
-        LARGE_ACCOUNT_THRESHOLD = 50_000
-        LARGE_ACCOUNT_CACHE_TTL = 1.hour
+        DOMINANT_ACCOUNT_MIN_ROWS = 50_000
+        DOMINANT_ACCOUNT_CACHE_TTL = 1.hour
 
         # InnoDB's full-text phrase matcher loads full position lists for every word in a
         # phrase into heap memory regardless of +account<id> or selective sibling tokens.
@@ -50,7 +50,7 @@ module ActiveSearch
 
           connection = model.connection
           table = connection.quote_table_name(model.table_name)
-          boolean_expr = boolean_query_for(terms, routing, large_account: large_account?(model, routing))
+          boolean_expr = boolean_query_for(terms, routing, dominant_account: dominant_account?(model, routing))
           escaped = connection.quote(boolean_expr)
           match_cols = FULLTEXT_COLUMNS.map { |c| "#{table}.#{connection.quote_column_name(c)}" }.join(", ")
           match_expr = "MATCH(#{match_cols}) AGAINST(#{escaped} IN BOOLEAN MODE)"
@@ -67,31 +67,41 @@ module ActiveSearch
         end
 
         def apply_phrase_filter(relation, model, terms)
-          connection = model.connection
-          table = connection.quote_table_name(model.table_name)
-          columns = PHRASE_COLUMNS.map { |c| "#{table}.#{connection.quote_column_name(c)}" }
-
-          clauses = []
-          binds = []
-          terms.each do |term|
+          table = model.arel_table
+          predicates = terms.flat_map do |term|
             pattern = "% #{ActiveRecord::Base.sanitize_sql_like(term[:text])} %"
-            columns.each do |column|
-              clauses << "CONCAT(' ', COALESCE(#{column}, ''), ' ') LIKE ? ESCAPE '\\\\'"
-              binds << pattern
+            PHRASE_COLUMNS.map do |column|
+              padded = Arel::Nodes::NamedFunction.new("CONCAT", [
+                Arel::Nodes.build_quoted(" "),
+                Arel::Nodes::NamedFunction.new("COALESCE", [ table[column], Arel::Nodes.build_quoted("") ]),
+                Arel::Nodes.build_quoted(" ")
+              ])
+              Arel::Nodes::Matches.new(padded, Arel::Nodes.build_quoted(pattern), Arel::Nodes.build_quoted("\\"))
             end
           end
 
-          relation.where(clauses.join(" OR "), *binds)
+          relation.where(predicates.reduce(:or))
         end
 
         # The +account<id> token narrows the full-text scan to one account inside the index,
         # rather than matching the whole shard and discarding after. InnoDB evaluates boolean
-        # + terms left-to-right, so for accounts with tens of thousands of search records we
-        # place the user's terms first to avoid building a huge red-black tree on every query.
+        # + terms left-to-right, so when one account holds at least half of a large shard,
+        # placing the user's terms first avoids building a massive red-black tree for the
+        # entire account while bounding worst-case common-word scans to the shard itself.
         # Isolation is always enforced by the account_id filter.
-        def large_account?(model, routing)
-          Rails.cache.fetch("active_search/large_account/#{routing}", expires_in: LARGE_ACCOUNT_CACHE_TTL) do
-            model.where(account_id: routing).offset(LARGE_ACCOUNT_THRESHOLD).exists?
+        def dominant_account?(model, routing)
+          Rails.cache.fetch("active_search/dominant_account/#{routing}", expires_in: DOMINANT_ACCOUNT_CACHE_TTL) do
+            if model.where(account_id: routing).offset(DOMINANT_ACCOUNT_MIN_ROWS).exists?
+              shard_rows = model.connection.select_value(
+                ActiveRecord::Base.sanitize_sql_array([
+                  "SELECT table_rows FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
+                  model.table_name
+                ])
+              ).to_i
+              shard_rows > 0 && model.where(account_id: routing).count * 2 >= shard_rows
+            else
+              false
+            end
           end
         end
 
