@@ -29,7 +29,7 @@ gem "tzinfo-data" # Bundled zone data; the base image's tzdata package lags IANA
 # Features
 gem "rails-active_search", "~> 0.1.0"
 gem "bcrypt", "~> 3.1.22"
-gem "geared_pagination", "~> 1.2"
+gem "geared_pagination", bc: "geared_pagination", ref: "198a76a1c9514ae69bcc0cc45bb984f7537e2d12" # 1.3.0, unreleased: InvalidPageParam answers a malformed page param with 400. TODO: back to "~> 1.3" once 1.3.0 is on RubyGems
 gem "rqrcode"
 gem "rouge"
 gem "jbuilder"

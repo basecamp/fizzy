@@ -14,6 +14,13 @@ class TagsControllerTest < ActionDispatch::IntegrationTest
     assert_equal tags.pluck(:title), @response.parsed_body.pluck("title")
   end
 
+  test "a page param that isn't a page number is a bad request" do
+    [ "page[]=x", "page[a]=1", "page[a][b]=1" ].each do |query|
+      get "#{tags_path(format: :json)}?#{query}"
+      assert_response :bad_request, query
+    end
+  end
+
   test "index rejects HTML" do
     get tags_path
 

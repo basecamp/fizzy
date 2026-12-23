@@ -37,7 +37,12 @@ class SearchesController < ApplicationController
       params[:q].present?
     end
 
+    # This arm pages through ActiveSearch, not geared_pagination, so it refuses a page param that isn't a
+    # page number (page[]=x) itself, as geared_pagination does, rather than crash on it.
     def windowed_page_param
-      current_page_param.to_i > MAX_SEARCH_PAGE ? MAX_SEARCH_PAGE : current_page_param
+      case current_page_param
+      when nil, String then current_page_param.to_i > MAX_SEARCH_PAGE ? MAX_SEARCH_PAGE : current_page_param
+      else raise GearedPagination::InvalidPageParam, "Expected a page number, got #{current_page_param.class}"
+      end
     end
 end
