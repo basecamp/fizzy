@@ -179,6 +179,16 @@ class SearchesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a page param that isn't a page number is a bad request" do
+    [ "page[]=x", "page[a]=1", "page[a][b]=1" ].each do |query|
+      get "#{search_path(q: "haggis", script_name: "/#{@account.external_account_id}")}&#{query}"
+      assert_response :bad_request, query
+
+      get "#{search_path(q: "haggis", format: :json, script_name: "/#{@account.external_account_id}")}&#{query}"
+      assert_response :bad_request, "#{query} as JSON"
+    end
+  end
+
   test "a page past the store's result window renders instead of raising" do
     get search_path(q: "haggis", page: 5000, script_name: "/#{@account.external_account_id}")
 

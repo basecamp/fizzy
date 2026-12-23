@@ -22,6 +22,15 @@ GIT
       rainbow
 
 GIT
+  remote: https://github.com/basecamp/geared_pagination
+  revision: 198a76a1c9514ae69bcc0cc45bb984f7537e2d12
+  ref: 198a76a1c9514ae69bcc0cc45bb984f7537e2d12
+  specs:
+    geared_pagination (1.3.0)
+      activesupport (>= 5.0)
+      addressable (>= 2.5.0)
+
+GIT
   remote: https://github.com/basecamp/queenbee-plugin
   revision: 7900b64f7e8ecf96884a0679ef5c5aa24b87b5c0
   specs:
@@ -329,9 +338,6 @@ GEM
     fugit (1.12.1)
       et-orbi (~> 1.4)
       raabro (~> 1.4)
-    geared_pagination (1.2.0)
-      activesupport (>= 5.0)
-      addressable (>= 2.5.0)
     globalid (1.4.0)
       activesupport (>= 6.1)
     google-cloud-env (2.3.1)
@@ -766,7 +772,7 @@ DEPENDENCIES
   debug
   faker
   fizzy-saas!
-  geared_pagination (~> 1.2)
+  geared_pagination!
   gvltools
   hotcell-client (= 0.6.0)
   image_processing (~> 2.3)
@@ -896,7 +902,7 @@ CHECKSUMS
   ffi (1.17.4-x86_64-linux-musl) sha256=3fdf9888483de005f8ef8d1cf2d3b20d86626af206cbf780f6a6a12439a9c49e
   fizzy-saas (0.1.0)
   fugit (1.12.1) sha256=5898f478ede9b415f0804e42b8f3fd53f814bd85eebffceebdbc34e1107aaf68
-  geared_pagination (1.2.0) sha256=16dc25b28e9d6945df27e9bcc6ed298d66eb9493ba45bf987037010724120cc7
+  geared_pagination (1.3.0)
   globalid (1.4.0) sha256=037f12fbf1d9d7a014d501c2d5c77356fd4ddd96d7a7991d6700bba96706f427
   google-cloud-env (2.3.1) sha256=0faac01eb27be78c2591d64433663b1a114f8f7af55a4f819755426cac9178e7
   google-logging-utils (0.2.0) sha256=675462b4ea5affa825a3442694ca2d75d0069455a1d0956127207498fca3df7b
