@@ -26,6 +26,11 @@ class Cards::Comments::ReactionsController < ApplicationController
       format.turbo_stream { render "reactions/create" }
       format.json { render_created_reaction }
     end
+  rescue ActiveRecord::RecordInvalid => error
+    respond_to do |format|
+      format.turbo_stream { head :unprocessable_entity }
+      format.json { render json: error.record.errors, status: :unprocessable_entity }
+    end
   end
 
   def destroy

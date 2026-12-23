@@ -56,6 +56,42 @@ class Cards::ReactionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "👍", @response.parsed_body["content"]
   end
 
+  test "create as JSON takes up to 16 characters" do
+    assert_difference -> { @card.reactions.count }, 1 do
+      post card_reactions_path(@card), params: { reaction: { content: "👍" * 16 } }, as: :json
+    end
+
+    assert_response :created
+  end
+
+  test "create as JSON refuses content over 16 characters" do
+    assert_no_difference -> { Reaction.count } do
+      post card_reactions_path(@card), params: { reaction: { content: "👍" * 17 } }, as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal [ "is too long (maximum is 16 characters)" ], @response.parsed_body["content"]
+  end
+
+  test "create as JSON refuses blank content" do
+    assert_no_difference -> { Reaction.count } do
+      post card_reactions_path(@card), params: { reaction: { content: "" } }, as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal [ "can't be blank" ], @response.parsed_body["content"]
+  end
+
+  test "a refused create lets its Idempotency-Key go" do
+    post card_reactions_path(@card), params: { reaction: { content: "👍" * 17 } }, as: :json, headers: { "Idempotency-Key" => "k-1" }
+    assert_response :unprocessable_entity
+
+    assert_difference -> { @card.reactions.count }, 1 do
+      post card_reactions_path(@card), params: { reaction: { content: "👍" } }, as: :json, headers: { "Idempotency-Key" => "k-1" }
+    end
+    assert_response :created
+  end
+
   test "destroy as JSON" do
     reaction = reactions(:logo_card_david)
 

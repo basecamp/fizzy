@@ -52,6 +52,15 @@ class Cards::Comments::ReactionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "👍", @response.parsed_body["content"]
   end
 
+  test "create as JSON refuses content over 16 characters" do
+    assert_no_difference -> { Reaction.count } do
+      post card_comment_reactions_path(@card, @comment), params: { reaction: { content: "👍" * 17 } }, as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal [ "is too long (maximum is 16 characters)" ], @response.parsed_body["content"]
+  end
+
   test "destroy as JSON" do
     reaction = reactions(:david)
 
