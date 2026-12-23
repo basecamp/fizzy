@@ -27,9 +27,26 @@ class ActiveSearch::StoreAdapters::MysqlShardedTest < ActiveSupport::TestCase
     assert_equal "foo bar", @adapter.send(:stem, "foo---bar")
   end
 
-  test "stem a query keeps each quoted phrase together" do
-    assert_equal %(say "bc3 io 1d8b" now), @adapter.send(:stem_query, %(say "BC3 IOS 1D8B" now))
-    assert_equal "run", @adapter.send(:stem_query, %(running ""))
+  test "boolean_query_for expands quoted phrases into longest-first boolean tokens without FTS quotes" do
+    phrase_terms = @adapter.send(:parse_search_terms, %("STM 000042 G1"))
+    assert_equal "+account123 +000042 +stm", @adapter.send(:boolean_query_for, phrase_terms, "123")
+    assert_equal "+000042 +stm +account123", @adapter.send(:boolean_query_for, phrase_terms, "123", large_account: true)
+
+    mixed_terms = @adapter.send(:parse_search_terms, %(say "BC3 IOS 1D8B" now))
+    assert_equal "+account123 +(say (+1d8b +bc3) now)", @adapter.send(:boolean_query_for, mixed_terms, "123")
+
+    empty_phrase = @adapter.send(:parse_search_terms, %(running ""))
+    assert_equal "+account123 +run", @adapter.send(:boolean_query_for, empty_phrase, "123")
+
+    stopword_phrase = @adapter.send(:parse_search_terms, %("the job"))
+    assert_equal "+account123 +job", @adapter.send(:boolean_query_for, stopword_phrase, "123")
+
+    unindexable_only = @adapter.send(:parse_search_terms, %("to be"))
+    assert_empty unindexable_only
+
+    overlong_token = "a" * 85
+    overlong_phrase = @adapter.send(:parse_search_terms, %("#{overlong_token} job"))
+    assert_equal "+account123 +job", @adapter.send(:boolean_query_for, overlong_phrase, "123")
   end
 
   test "the shard comes from the routing value, not from anything held on the adapter" do

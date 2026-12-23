@@ -80,6 +80,32 @@ class SearchTest < ActiveSupport::TestCase
     assert_equal [ card ], @user.search(%("release notes")).results.to_a
   end
 
+  test "phrases with short words, stopwords, or underscores match literally" do
+    short_word = @board.cards.create!(title: "send e-mail today", creator: @user, status: "published")
+    stopword = @board.cards.create!(title: "finish the job", creator: @user, status: "published")
+    underscored = @board.cards.create!(title: "foo_bar-baz", creator: @user, status: "published")
+    @board.cards.create!(title: "fooXbar-baz", creator: @user, status: "published")
+    @board.cards.create!(title: "mail without e prefix", creator: @user, status: "published")
+
+    assert_equal [ short_word ], @user.search("e-mail").results.to_a
+    assert_equal [ stopword ], @user.search(%("the job")).results.to_a
+    assert_equal [ underscored ], @user.search("foo_bar-baz").results.to_a
+  end
+
+  test "mixed word and phrase search keeps phrase adjacency" do
+    phrase_card = @board.cards.create!(title: "BC3-IOS-1D8B", creator: @user, status: "published")
+    word_card = @board.cards.create!(title: "hello kestrelword", creator: @user, status: "published")
+    both_card = @board.cards.create!(title: "kestrelword BC3-IOS-1D8B", creator: @user, status: "published")
+    @board.cards.create!(title: "1D8B seen on IOS in BC3", creator: @user, status: "published")
+
+    results = @user.search(%(kestrelword "BC3 IOS 1D8B")).results.to_a
+    if Search::Record.connection.adapter_name == "Mysql2"
+      assert_equal [ phrase_card.id, word_card.id, both_card.id ].sort, results.map(&:id).sort
+    else
+      assert_equal [ both_card.id ], results.map(&:id)
+    end
+  end
+
   test "words split by a non-breaking space stay separate words" do
     card = @board.cards.create!(title: "release draft notes", creator: @user, status: "published")
 
