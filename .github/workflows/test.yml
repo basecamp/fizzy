@@ -86,6 +86,8 @@ jobs:
         run: bin/rails db:setup test
 
       - name: Run system tests
+        env:
+          PARALLEL_WORKERS: 1 # system tests can't run reliably in parallel
         run: bin/rails test:system
 
       - name: Upload Trusted Types inventory
