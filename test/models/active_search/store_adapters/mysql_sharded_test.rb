@@ -49,6 +49,61 @@ class ActiveSearch::StoreAdapters::MysqlShardedTest < ActiveSupport::TestCase
     assert_equal "+account123 +job", @adapter.send(:boolean_query_for, overlong_phrase, "123")
   end
 
+  test "dominant_account? checks row threshold, shard majority, and caches per account" do
+    cache = ActiveSupport::Cache::MemoryStore.new
+    Rails.stubs(:cache).returns(cache)
+
+    fake_model = lambda do |account_rows:, shard_rows:, queries:|
+      connection = Struct.new(:shard_rows, :queries) do
+        def select_value(_sql)
+          queries << :shard_rows
+          shard_rows
+        end
+      end.new(shard_rows, queries)
+
+      relation = Struct.new(:account_rows, :queries) do
+        def offset(n)
+          Struct.new(:exists_flag, :queries) do
+            def exists?
+              queries << :offset_exists
+              exists_flag
+            end
+          end.new(account_rows > n, queries)
+        end
+
+        def count
+          queries << :count
+          account_rows
+        end
+      end.new(account_rows, queries)
+
+      Struct.new(:table_name, :connection, :relation) do
+        def where(**)
+          relation
+        end
+      end.new("search_records_9", connection, relation)
+    end
+
+    small_queries = []
+    small = fake_model.call(account_rows: 100, shard_rows: 100, queries: small_queries)
+    assert_not @adapter.send(:dominant_account?, small, "acct_small")
+    assert_equal [ :offset_exists ], small_queries
+
+    minority_queries = []
+    minority = fake_model.call(account_rows: 60_000, shard_rows: 600_000, queries: minority_queries)
+    assert_not @adapter.send(:dominant_account?, minority, "acct_minority")
+    assert_equal [ :offset_exists, :shard_rows, :count ], minority_queries
+
+    dominant_queries = []
+    dominant = fake_model.call(account_rows: 388_000, shard_rows: 665_000, queries: dominant_queries)
+    assert @adapter.send(:dominant_account?, dominant, "acct_dominant")
+    assert_equal [ :offset_exists, :shard_rows, :count ], dominant_queries
+
+    assert @adapter.send(:dominant_account?, dominant, "acct_dominant")
+    assert_equal 3, dominant_queries.size
+    assert_not @adapter.send(:dominant_account?, small, "acct_other")
+  end
+
   test "the shard comes from the routing value, not from anything held on the adapter" do
     index = ActiveSearch.index(:searchable)
 
