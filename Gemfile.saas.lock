@@ -12,10 +12,10 @@ GIT
 
 GIT
   remote: https://github.com/basecamp/console1984
-  revision: 521dabe061a4539e4da1f77ea3248e83b24bca74
-  tag: v0.2.6
+  revision: 798354db0a1c2936de15ccd3fbfe2d70739406e0
+  tag: v0.2.7
   specs:
-    console1984 (0.2.6)
+    console1984 (0.2.7)
       irb (~> 1.13)
       parser
       rails (>= 7.0)
@@ -672,11 +672,11 @@ GEM
     stringio (3.2.0)
     strscan (3.1.8)
     thor (1.5.0)
-    thruster (0.1.28)
-    thruster (0.1.28-aarch64-linux)
-    thruster (0.1.28-arm64-darwin)
-    thruster (0.1.28-x86_64-darwin)
-    thruster (0.1.28-x86_64-linux)
+    thruster (0.1.30)
+    thruster (0.1.30-aarch64-linux)
+    thruster (0.1.30-arm64-darwin)
+    thruster (0.1.30-x86_64-darwin)
+    thruster (0.1.30-x86_64-linux)
     timeout (0.6.1)
     tsort (0.2.0)
     tzinfo (2.0.6)
@@ -871,7 +871,7 @@ CHECKSUMS
   chunky_png (1.4.0) sha256=89d5b31b55c0cf4da3cf89a2b4ebc3178d8abe8cbaf116a1dba95668502fdcfe
   concurrent-ruby (1.3.8) sha256=b2f1be836e968ccc78ccfce277ea79c72a88633f22306782c16ff23fb415d1e1
   connection_pool (3.0.2) sha256=33fff5ba71a12d2aa26cb72b1db8bba2a1a01823559fb01d29eb74c286e62e0a
-  console1984 (0.2.6)
+  console1984 (0.2.7)
   crack (1.0.1) sha256=ff4a10390cd31d66440b7524eb1841874db86201d5b70032028553130b6d4c7e
   crass (1.0.10) sha256=2265b74cc2ed5ebce23a0253fc51041ed37049bd48ad9669d330fd1b036306f1
   date (3.6.0) sha256=18ac945c4e24ebd93534f8eab8c2fd8c5604b3e977105b3798d62a1e8d27b580
@@ -1044,11 +1044,11 @@ CHECKSUMS
   strscan (3.1.8) sha256=aae2db611a225559f21ffbb71765c9a4e60fd262534a9ea84f4f11c7f32f679e
   surfguard (0.3.0)
   thor (1.5.0) sha256=e3a9e55fe857e44859ce104a84675ab6e8cd59c650a49106a05f55f136425e73
-  thruster (0.1.28) sha256=62672bb4588f49fa764f2e70db108a978818f8976f97ec3fd932d67c9e6b5e39
-  thruster (0.1.28-aarch64-linux) sha256=74cfaab322198dd31c30265e82f092c13f651f24c257025f9d4d89b3f1c7c477
-  thruster (0.1.28-arm64-darwin) sha256=3984853754e3ce3f41564e2ad72e117a77974429086e801ddab33a058bd1dd3f
-  thruster (0.1.28-x86_64-darwin) sha256=ff098395e3969e24af18d0780131e70a22c6c0a1930d9320a33370734bb2637b
-  thruster (0.1.28-x86_64-linux) sha256=309c22dca620dc4974bd5672d18afe3d2383899dc712acb1c1d902ad55f2eef4
+  thruster (0.1.30) sha256=745ccb0ca3ec2b975295ed02d021acde1ddc9393e09e0a49036fd4ed29d00f5d
+  thruster (0.1.30-aarch64-linux) sha256=39afb17798449c339945bc01ed16db1da35e398bc1639d51ec3dc837fdf209b7
+  thruster (0.1.30-arm64-darwin) sha256=e42d547ad009351b547591baa647c113a19ea43a7e20170bf1eee00967dc6d06
+  thruster (0.1.30-x86_64-darwin) sha256=3ecbf171f8f1e7c065eb82d58474423420a1add8468f0b091ec12d90ba18598e
+  thruster (0.1.30-x86_64-linux) sha256=c08260ac7f097ef27ac5383438b9f835244e36d69a59b27e7f718072199f28f1
   timeout (0.6.1) sha256=78f57368a7e7bbadec56971f78a3f5ecbcfb59b7fcbb0a3ed6ddc08a5094accb
   tsort (0.2.0) sha256=9650a793f6859a43b6641671278f79cfead60ac714148aabe4e3f0060480089f
   turbo-rails (2.0.23)
