@@ -9,6 +9,7 @@ require_relative "oauth_audit_log"
 require_relative "sentry_sql_redaction"
 require_relative "job_memory"
 require_relative "client_geo_logging"
+require_relative "host_authorization"
 require_relative "../../rails_ext/active_record_tasks_database_tasks.rb"
 
 module Fizzy
@@ -39,6 +40,11 @@ module Fizzy
         app.routes.append do
           mount Fizzy::Saas::Engine => "/", as: "saas"
         end
+      end
+
+      # After the environment files, which set the host this reads, and before the middleware is built.
+      initializer "fizzy_saas.host_authorization" do |app|
+        HostAuthorization.configure(app.config) unless Rails.env.local?
       end
 
       initializer "fizzy_saas.true_client_ip" do |app|
