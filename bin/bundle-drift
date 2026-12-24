@@ -13,6 +13,9 @@ require "fileutils"
 GEMFILE_LOCK = "Gemfile.lock"
 GEMFILE_SAAS_LOCK = "Gemfile.saas.lock"
 
+# Gems that saas/fizzy-saas.gemspec holds at a version of their own, so they're allowed to differ.
+SAAS_PINS = %w[ kamal ]
+
 class GemfileDriftChecker
   def initialize
     @oss_lockfile = parse_lockfile(GEMFILE_LOCK)
@@ -34,7 +37,7 @@ class GemfileDriftChecker
       oss_specs, saas_specs = specs_hash(@oss_lockfile), specs_hash(@saas_lockfile)
       oss_deps, saas_deps = deps_hash(@oss_lockfile), deps_hash(@saas_lockfile)
       oss_sdeps, saas_sdeps = spec_deps_hash(@oss_lockfile), spec_deps_hash(@saas_lockfile)
-      shared_gems = oss_specs.keys & saas_specs.keys
+      shared_gems = (oss_specs.keys & saas_specs.keys) - SAAS_PINS
       shared_deps = oss_deps.keys & saas_deps.keys
       missing_gems = oss_specs.keys - saas_specs.keys
 
