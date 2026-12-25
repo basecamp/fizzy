@@ -187,6 +187,18 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal "New David", json["name"]
   end
 
+  test "update as JSON refuses an avatar signed_id that doesn't verify, changing nothing" do
+    sign_in_as :kevin
+    name = users(:kevin).name
+
+    put user_path(users(:kevin), format: :json), params: { user: { name: "Changed", avatar: "not-a-signed-id" } }
+
+    assert_response :unprocessable_entity
+    assert_equal [ "must be a file, or the signed_id of an uploaded one" ], @response.parsed_body["avatar"]
+    assert_equal name, users(:kevin).reload.name
+    assert_not users(:kevin).avatar.attached?
+  end
+
   test "update as JSON with invalid avatar returns errors" do
     sign_in_as :kevin
 

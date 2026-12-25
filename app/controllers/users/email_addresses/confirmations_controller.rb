@@ -1,5 +1,6 @@
 class Users::EmailAddresses::ConfirmationsController < ApplicationController
   allow_unauthenticated_access
+  ignores_idempotency_keys because: "An email's confirmation link, answered by its one-time token rather than a signed-in client"
 
   before_action :set_user
   rate_limit to: 5, within: 1.hour, only: :create

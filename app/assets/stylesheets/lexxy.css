@@ -158,7 +158,7 @@
       text-wrap: balance;
     }
 
-    p:has(+ p) {
+    p:has(+ p, + details) {
       margin: 0;
     }
 
@@ -199,6 +199,111 @@
       tr:not([data-action="delete"]) {
         th:not([class*="selected"], [data-action="delete"], [data-action="toggle"]) { background-color: var(--color-ink-lightest); }
         td:not([class*="selected"], [data-action="delete"], [data-action="toggle"]) { background-color: var(--color-canvas); }
+      }
+    }
+
+    /* Matches how Basecamp draws them. The negative margins take the summary's
+       padding back out of the layout, so it's exactly as tall as plain text. */
+    details > summary {
+      border-radius: 4px;
+      display: block;
+      inline-size: fit-content;
+      margin-block: -0.15em;
+      margin-inline-start: -0.3em;
+      max-inline-size: calc(100% + 0.3em);
+      overflow-wrap: break-word;
+      padding-block: 0.15em;
+      padding-inline: 1.65em 0.5em;
+      position: relative;
+
+      &::before {
+        background-color: var(--color-ink-dark);
+        block-size: 1em;
+        content: "";
+        cursor: pointer;
+        inline-size: 1em;
+        inset-block-start: calc(0.15em + (1lh - 1em) / 2);
+        inset-inline-start: 0.3em;
+        mask: url("detail-arrow.svg") center / contain no-repeat;
+        position: absolute;
+        transition: transform 0.15s ease, background-color 0.15s ease;
+
+        /* Forced colors would paint the masked marker in the page's background */
+        @media (forced-colors: active) {
+          background-color: CanvasText !important;
+          forced-color-adjust: none;
+        }
+      }
+
+      &:dir(rtl)::before {
+        transform: rotate(180deg);
+      }
+
+      &:hover {
+        background-color: color-mix(in oklch, var(--color-ink) 5%, transparent);
+
+        &::before {
+          background-color: currentColor;
+        }
+      }
+
+      &:focus-visible {
+        outline: var(--focus-ring);
+        outline-offset: var(--focus-ring-offset);
+      }
+
+      > :is(h1, h2, h3, h4, h5, h6) {
+        margin: 0;
+      }
+    }
+
+    details[open] > summary::before {
+      transform: rotate(90deg);
+    }
+
+    details > :last-child:not(summary) {
+      margin-block-end: 0;
+    }
+
+    /* Only when open: a closed ::details-content still paints its border */
+    details[open]::details-content {
+      border-inline-start: 1px solid var(--color-ink-light);
+      margin-inline-start: 0.53em;
+      padding-inline-start: calc(0.82em - 1px);
+    }
+
+    @supports not selector(::details-content) {
+      details[open] > :not(summary) {
+        margin-inline-start: 1.35em;
+      }
+    }
+
+    /* Narrow screens indent only the summary's first line, and give the body the full width */
+    @media screen and (max-width: 799px) {
+      details > summary {
+        padding-inline: 0.3em 0;
+        text-indent: 1.35em;
+
+        /* text-indent inherits, so only the summary's own lines take it */
+        * {
+          text-indent: 0;
+        }
+
+        > :is(h1, h2, h3, h4, h5, h6) {
+          text-indent: inherit;
+        }
+      }
+
+      details[open]::details-content {
+        border-inline-start: none;
+        margin-inline-start: 0;
+        padding-inline-start: 0;
+      }
+
+      @supports not selector(::details-content) {
+        details[open] > :not(summary) {
+          margin-inline-start: 0;
+        }
       }
     }
 

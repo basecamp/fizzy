@@ -36,25 +36,73 @@ module ActiveSearch
       private
         # Must match the FULLTEXT index exactly, or MATCH raises.
         FULLTEXT_COLUMNS = %w[account_key content title].freeze
+        PHRASE_COLUMNS = %w[title content].freeze
+        DOMINANT_ACCOUNT_MIN_ROWS = 50_000
+        DOMINANT_ACCOUNT_CACHE_TTL = 1.hour
 
-        # routing needs nothing here: build_raw_query has already stemmed it into the MATCH.
+        # InnoDB's full-text phrase matcher loads full position lists for every word in a
+        # phrase into heap memory regardless of +account<id> or selective sibling tokens.
+        # Expand phrases into boolean +token matches (longest first) and verify exact
+        # whole-word adjacency against the already-stemmed title/content columns in SQL.
         def apply_search(model, query_context, index, routing:)
+          terms = parse_search_terms(query_context.query)
+          return model.select(Arel.sql(id_select_sql(model, index)), "0 AS score").none if terms.empty?
+
           connection = model.connection
           table = connection.quote_table_name(model.table_name)
-          escaped = connection.quote(query_context.query.to_s)
+          boolean_expr = boolean_query_for(terms, routing, dominant_account: dominant_account?(model, routing))
+          escaped = connection.quote(boolean_expr)
           match_cols = FULLTEXT_COLUMNS.map { |c| "#{table}.#{connection.quote_column_name(c)}" }.join(", ")
           match_expr = "MATCH(#{match_cols}) AGAINST(#{escaped} IN BOOLEAN MODE)"
 
-          model
+          relation = model
             .select(Arel.sql(id_select_sql(model, index)), "#{match_expr} AS score")
             .where(Arel.sql(match_expr))
+
+          if terms.any? { it[:type] == :phrase }
+            relation = apply_phrase_filter(relation, model, terms)
+          end
+
+          relation
+        end
+
+        def apply_phrase_filter(relation, model, terms)
+          table = model.arel_table
+          predicates = terms.flat_map do |term|
+            pattern = "% #{ActiveRecord::Base.sanitize_sql_like(term[:text])} %"
+            PHRASE_COLUMNS.map do |column|
+              padded = Arel::Nodes::NamedFunction.new("CONCAT", [
+                Arel::Nodes.build_quoted(" "),
+                Arel::Nodes::NamedFunction.new("COALESCE", [ table[column], Arel::Nodes.build_quoted("") ]),
+                Arel::Nodes.build_quoted(" ")
+              ])
+              Arel::Nodes::Matches.new(padded, Arel::Nodes.build_quoted(pattern), Arel::Nodes.build_quoted("\\"))
+            end
+          end
+
+          relation.where(predicates.reduce(:or))
         end
 
         # The +account<id> token narrows the full-text scan to one account inside the index,
-        # rather than matching the whole shard and discarding after. Isolation is the account_id
-        # filter's job, not this token's.
-        def build_raw_query(index, query_context, routing:)
-          super(index, stem_query_context(query_context, routing), routing: routing)
+        # rather than matching the whole shard and discarding after. InnoDB evaluates boolean
+        # + terms left-to-right, so when one account holds at least half of a large shard,
+        # placing the user's terms first avoids building a massive red-black tree for the
+        # entire account while bounding worst-case common-word scans to the shard itself.
+        # Isolation is always enforced by the account_id filter.
+        def dominant_account?(model, routing)
+          Rails.cache.fetch("active_search/dominant_account/#{routing}", expires_in: DOMINANT_ACCOUNT_CACHE_TTL) do
+            if model.where(account_id: routing).offset(DOMINANT_ACCOUNT_MIN_ROWS).exists?
+              shard_rows = model.connection.select_value(
+                ActiveRecord::Base.sanitize_sql_array([
+                  "SELECT table_rows FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
+                  model.table_name
+                ])
+              ).to_i
+              shard_rows > 0 && model.where(account_id: routing).count * 2 >= shard_rows
+            else
+              false
+            end
+          end
         end
 
         def model_for(index, routing: nil)

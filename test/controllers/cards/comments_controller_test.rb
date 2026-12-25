@@ -164,7 +164,62 @@ class Cards::CommentsControllerTest < ActionDispatch::IntegrationTest
     assert_not Comment.exists?(comment.id)
   end
 
+  test "create as JSON refuses a body embedding another account's upload" do
+    assert_no_difference -> { cards(:logo).comments.count } do
+      post card_comments_path(cards(:logo)), params: { comment: { body: embedding(uploaded_moon(account: accounts(:initech))) } }, as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal [ "blob account must match record account" ], @response.parsed_body["rich_text_body.embeds"]
+  end
+
+  test "create as JSON refuses a body embedding an upload whose file was never uploaded" do
+    assert_no_difference -> { cards(:logo).comments.count } do
+      post card_comments_path(cards(:logo)), params: { comment: { body: embedding(never_uploaded) } }, as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal [ "must be uploaded files" ], @response.parsed_body["rich_text_body.embeds"]
+  end
+
+  test "a refused create lets its Idempotency-Key go" do
+    post card_comments_path(cards(:logo)), params: { comment: { body: embedding(never_uploaded) } }, as: :json, headers: { "Idempotency-Key" => "k-1" }
+    assert_response :unprocessable_entity
+
+    assert_difference -> { cards(:logo).comments.count }, +1 do
+      post card_comments_path(cards(:logo)), params: { comment: { body: "Agreed." } }, as: :json, headers: { "Idempotency-Key" => "k-1" }
+    end
+    assert_response :created
+  end
+
+  test "update as JSON refuses a body embedding another account's upload, changing nothing" do
+    comment = comments(:logo_agreement_kevin)
+
+    assert_no_changes -> { comment.reload.body.to_s } do
+      patch card_comment_path(comment.card, comment), params: { comment: { body: embedding(uploaded_moon(account: accounts(:initech))) } }, as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal [ "blob account must match record account" ], @response.parsed_body["rich_text_body.embeds"]
+  end
+
   private
+    def uploaded_moon(account:)
+      Current.set(account: account) do
+        ActiveStorage::Blob.create_and_upload! io: file_fixture("moon.jpg").open, filename: "moon.jpg", content_type: "image/jpeg"
+      end
+    end
+
+    def never_uploaded
+      Current.set(account: accounts("37s")) do
+        ActiveStorage::Blob.create_before_direct_upload! filename: "moon.jpg", byte_size: 10, checksum: Digest::MD5.base64digest("0123456789"), content_type: "image/jpeg"
+      end
+    end
+
+    def embedding(blob)
+      %(<p>See</p><action-text-attachment sgid="#{blob.attachable_sgid}"></action-text-attachment>)
+    end
+
     def content_attachment_html
       %(<action-text-attachment content-type="text/html" content="&lt;p&gt;Embedded content&lt;/p&gt;"></action-text-attachment>)
     end

@@ -30,11 +30,37 @@ env:
   clear:
     RAILS_ENV: production
     RAILS_LOG_LEVEL: fatal # suppress unstructured log lines
+    # Every production server honors Idempotency-Key since #3393's deploy finished by 08:05:45Z; five minutes on
+    # covers a key dated ahead (config/idempotency.yml). "false" stops advertising.
+    IDEMPOTENCY_ADVERTISE: "true"
+    IDEMPOTENCY_HONORED_SINCE: "2026-12-20T08:11:00Z"
+    CONNECTED_APPS_PREVIEW: "false" # Connecting apps is open to everyone here; staging and the betas keep the preview. "true" puts it back.
+    OAUTH_STAFF_ONLY: "false" # CONNECTED_APPS_PREVIEW's old name, kept in step so an image from before the rename (a rollback) stays open too. Remove once none can be deployed.
     MYSQL_DATABASE_HOST: fizzy-mysql-primary
     MYSQL_DATABASE_REPLICA_HOST: fizzy-mysql-replica
     MYSQL_SOLID_CABLE_HOST: fizzy-mysql-primary
     MYSQL_SOLID_QUEUE_HOST: fizzy-mysql-primary
+    # OAuth lit for everyone (CONNECTED_APPS_PREVIEW above is off): the authorization server answers, Client ID
+    # Metadata Documents are accepted from deploy.yml's allowlisted hosts, and grants can be audienced to
+    # the hosted MCP server, whose delegation exchange runs as the fizzy-mcp-server client.
+    OAUTH_ACCEPTANCE_ENABLED: "true"
+    OAUTH_CIMD_ENABLED: "true"
+    # The open tier of Client ID Metadata Documents (Oauth::ClientMetadata), lit 2026-11-24 under the override record
+    # in saas/README.md: any https host that publishes a valid document may request consent, with a warning that we
+    # don't know the app. Bounded by a fetch lease (FetchLease), a site-wide fetch budget per registrable domain, an
+    # hourly sweep of clients unused for 24 hours, a cap of 20 open-tier apps per person, and the block list below.
+    # Every refusal is counted in oauth_cimd_refusals_total{reason,tier}. Incident scope: unsetting this refuses new
+    # authorizations for hosts that aren't allowlisted, clients already provisioned from one included, while grants
+    # they already hold keep working. It's no knob for a fetch or SSRF incident, since allowlisted hosts keep
+    # fetching: that's OAUTH_CIMD_ENABLED.
+    OAUTH_CIMD_OPEN_REGISTRATION: "true"
+    # Domains whose metadata documents are refused before any fetch, in either tier, clients already provisioned
+    # included: space-separated, empty unless an incident names one. Grants already issued keep working; revoke
+    # those separately.
+    OAUTH_CIMD_BLOCKED_DOMAINS: ""
+    FIZZY_OAUTH_MCP_RESOURCES: "https://mcp.fizzy.do/mcp"
   secret:
+    - SURFGUARD_DENIED_NETWORKS
     - RAILS_MASTER_KEY
     - MYSQL_ALTER_PASSWORD
     - MYSQL_ALTER_USER
@@ -43,11 +69,15 @@ env:
     - MYSQL_READONLY_PASSWORD
     - MYSQL_READONLY_USER
     - SECRET_KEY_BASE
+    - OAUTH_TOKEN_PEPPER
     - VAPID_PUBLIC_KEY
     - VAPID_PRIVATE_KEY
     - ACTIVE_STORAGE_ACCESS_KEY_ID
     - ACTIVE_STORAGE_SECRET_ACCESS_KEY
+    - ACTIVE_STORAGE_DIRECT_UPLOAD_ACCESS_KEY_ID
+    - ACTIVE_STORAGE_DIRECT_UPLOAD_SECRET_ACCESS_KEY
     - QUEENBEE_API_TOKEN
+    - QUEENBEE_API_TOKEN_PREVIOUS
     - QUEENBEE_SECRET
     - SIGNAL_ID_SECRET
     - SENTRY_DSN
@@ -61,6 +91,12 @@ env:
     - APNS_KEY_ID
     - APNS_ENCRYPTION_KEY_B64
     - FCM_ENCRYPTION_KEY_B64
+    # Directory reviewer sign-in (Identity::ReviewerSignIn). The email is a secret only to keep it out of this public repo.
+    - FIZZY_REVIEWER_SIGN_IN_EMAIL
+    - FIZZY_REVIEWER_SIGN_IN_CODE_DIGEST
+    - FIZZY_REVIEWER_SIGN_IN_CODES
+    # Identity ids of the connected apps preview's reviewers (Oauth::Availability).
+    - CONNECTED_APPS_PREVIEW_REVIEWERS
   tags:
     sc_chi:
       MYSQL_SOLID_CACHE_HOST: fizzy-solidcache-db-01.sc-chi-int.37signals.com
@@ -74,7 +110,13 @@ env:
 
 accessories:
   load-balancer:
-    image: basecamp/kamal-proxy:lb
+    # Was `:lb`, a moving tag from before the load-balancer features (read targets, writer
+    # affinity) reached a release. Pinned now for the same reason as hotcell's image in
+    # deploy.yml: a reboot pulls whatever the tag names at that moment, so a moving tag makes
+    # what a host runs depend on when it last rebooted. v0.10.0 is the first release with
+    # --client-ip-header, which saas/script/configure-lb-*.sh passes; v0.10.2 adds the AEAD-only
+    # TLS 1.2 ciphers and client timeouts on the public listeners.
+    image: basecamp/kamal-proxy:v0.10.2
     hosts:
       - fizzy-lb-101.df-iad-int.37signals.com
       - fizzy-lb-102.df-iad-int.37signals.com
@@ -90,8 +132,8 @@ accessories:
       otel_scrape_enabled: true
     options:
       publish:
-        - 80:80
-        - 443:443
+        - "0.0.0.0:80:80"
+        - "0.0.0.0:443:443"
       # NFS mount for certificates
       # See https://3.basecamp.com/2914079/buckets/37331921/todos/9180260061
       mount: type=volume,src=certificates,dst=/certificates,volume-driver=local,volume-opt=type=nfs,volume-opt=device=:/fizzy-production-certificates,"volume-opt=o=addr=purestorage.sc-chi-int.37signals.com,nfsvers=3,rw,noatime,nconnect=8,soft,timeo=30,retrans=2"

@@ -27,9 +27,81 @@ class ActiveSearch::StoreAdapters::MysqlShardedTest < ActiveSupport::TestCase
     assert_equal "foo bar", @adapter.send(:stem, "foo---bar")
   end
 
-  test "stem a query keeps each quoted phrase together" do
-    assert_equal %(say "bc3 io 1d8b" now), @adapter.send(:stem_query, %(say "BC3 IOS 1D8B" now))
-    assert_equal "run", @adapter.send(:stem_query, %(running ""))
+  test "boolean_query_for expands quoted phrases into longest-first boolean tokens without FTS quotes" do
+    phrase_terms = @adapter.send(:parse_search_terms, %("STM 000042 G1"))
+    assert_equal "+account123 +000042 +stm", @adapter.send(:boolean_query_for, phrase_terms, "123")
+    assert_equal "+000042 +stm +account123", @adapter.send(:boolean_query_for, phrase_terms, "123", dominant_account: true)
+
+    mixed_terms = @adapter.send(:parse_search_terms, %(say "BC3 IOS 1D8B" now))
+    assert_equal "+account123 +(say (+1d8b +bc3) now)", @adapter.send(:boolean_query_for, mixed_terms, "123")
+
+    empty_phrase = @adapter.send(:parse_search_terms, %(running ""))
+    assert_equal "+account123 +run", @adapter.send(:boolean_query_for, empty_phrase, "123")
+
+    stopword_phrase = @adapter.send(:parse_search_terms, %("the job"))
+    assert_equal "+account123 +job", @adapter.send(:boolean_query_for, stopword_phrase, "123")
+
+    unindexable_only = @adapter.send(:parse_search_terms, %("to be"))
+    assert_empty unindexable_only
+
+    overlong_token = "a" * 85
+    overlong_phrase = @adapter.send(:parse_search_terms, %("#{overlong_token} job"))
+    assert_equal "+account123 +job", @adapter.send(:boolean_query_for, overlong_phrase, "123")
+  end
+
+  test "dominant_account? checks row threshold, shard majority, and caches per account" do
+    cache = ActiveSupport::Cache::MemoryStore.new
+    Rails.stubs(:cache).returns(cache)
+
+    fake_model = lambda do |account_rows:, shard_rows:, queries:|
+      connection = Struct.new(:shard_rows, :queries) do
+        def select_value(_sql)
+          queries << :shard_rows
+          shard_rows
+        end
+      end.new(shard_rows, queries)
+
+      relation = Struct.new(:account_rows, :queries) do
+        def offset(n)
+          Struct.new(:exists_flag, :queries) do
+            def exists?
+              queries << :offset_exists
+              exists_flag
+            end
+          end.new(account_rows > n, queries)
+        end
+
+        def count
+          queries << :count
+          account_rows
+        end
+      end.new(account_rows, queries)
+
+      Struct.new(:table_name, :connection, :relation) do
+        def where(**)
+          relation
+        end
+      end.new("search_records_9", connection, relation)
+    end
+
+    small_queries = []
+    small = fake_model.call(account_rows: 100, shard_rows: 100, queries: small_queries)
+    assert_not @adapter.send(:dominant_account?, small, "acct_small")
+    assert_equal [ :offset_exists ], small_queries
+
+    minority_queries = []
+    minority = fake_model.call(account_rows: 60_000, shard_rows: 600_000, queries: minority_queries)
+    assert_not @adapter.send(:dominant_account?, minority, "acct_minority")
+    assert_equal [ :offset_exists, :shard_rows, :count ], minority_queries
+
+    dominant_queries = []
+    dominant = fake_model.call(account_rows: 388_000, shard_rows: 665_000, queries: dominant_queries)
+    assert @adapter.send(:dominant_account?, dominant, "acct_dominant")
+    assert_equal [ :offset_exists, :shard_rows, :count ], dominant_queries
+
+    assert @adapter.send(:dominant_account?, dominant, "acct_dominant")
+    assert_equal 3, dominant_queries.size
+    assert_not @adapter.send(:dominant_account?, small, "acct_other")
   end
 
   test "the shard comes from the routing value, not from anything held on the adapter" do

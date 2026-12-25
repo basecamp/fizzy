@@ -1,6 +1,8 @@
 class Cards::PublishesController < ApplicationController
   include CardScoped
 
+  honors_idempotency_keys only: :create
+
   def create
     @card.publish
 

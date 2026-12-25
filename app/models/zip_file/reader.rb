@@ -71,6 +71,14 @@ class ZipFile::Reader
     end
   end
 
+  # zip_kit stops inflating an entry once it passes its declared size, and
+  # reports that as a malformed archive.
+  def extract(entry, extractor, length)
+    extractor.extract(length)
+  rescue ZipKit::FileReader::InvalidStructure
+    exceeded! ZipFile::EntryTooLargeError.new("#{entry.filename} expands past the #{entry.uncompressed_size} bytes it declares")
+  end
+
   def exceeded!(error)
     @exceeded = error
     raise error
@@ -108,7 +116,7 @@ class ZipFile::Reader
       content = "".b
 
       until extractor.eof?
-        chunk = extractor.extract(EXTRACT_SLICE_SIZE)
+        chunk = extract(entry, extractor, EXTRACT_SLICE_SIZE)
         break if chunk.nil?
 
         count_expanded chunk.bytesize

@@ -1,0 +1,48 @@
+<%# prompt=login with someone signed in. Signing in again goes through the
+    switch, which resumes this request without its prompt, so consent follows. %>
+<% @page_title = "Sign in again to connect this app" %>
+
+<%# A full load applies this page's Content-Security-Policy, which lets Deny's
+    redirect reach the app (oauth/authorizations/new) %>
+<% turbo_page_requires_reload %>
+
+<% content_for :header do %>
+  <h1 class="header__title">Sign in again to connect this app</h1>
+
+  <%# A hint naming someone else is said as the app's, as consent says it %>
+  <div class="oauth-consent__identity oauth-consent__identity--switch flex flex-column align-center gap-half">
+    <p class="margin-none" role="note">
+      <% if @login_hint && !@login_hint.casecmp?(Current.identity.email_address) %>
+        This app asked you to sign in again, and to connect <strong><bdi><%= @login_hint %></bdi></strong>.
+      <% else %>
+        This app asked you to sign in again.
+      <% end %>
+      You&rsquo;re signed in as <strong><bdi><%= Current.identity.email_address %></bdi></strong>.
+    </p>
+    <p class="txt-small txt-subtle margin-none">Signing in again signs this browser out of Fizzy first.</p>
+  </div>
+<% end %>
+
+<article class="oauth-consent panel panel--wide shadow center txt-align-start margin-block-start-half">
+  <%= render "oauth/authorizations/client", client: @client, redirect_uri: @redirect_uri %>
+
+  <div class="oauth-consent__actions flex gap">
+    <%# prompt=login tells the switch this is the same person signing in again,
+        so a hint naming them still fills in sign-in %>
+    <%= render "oauth/authorizations/switch", label: "Sign in again", class: "btn btn--link txt-medium", prompt: "login" %>
+
+    <%= form_with url: oauth_authorization_path, method: :post, data: { turbo: false } do |f| %>
+      <%= f.hidden_field :client_id, value: @client.client_id %>
+      <%= f.hidden_field :redirect_uri, value: @redirect_uri %>
+      <%= f.hidden_field :state, value: @state %>
+      <%= f.hidden_field :code_challenge, value: @code_challenge %>
+      <%= f.hidden_field :code_challenge_method, value: "S256" %>
+      <%= f.hidden_field :response_type, value: "code" %>
+      <%= f.hidden_field :resource, value: @resource if @resource %>
+
+      <%= f.button type: :submit, name: :error, value: "access_denied", class: "btn btn--outline txt-medium" do %>
+        <span>Deny</span>
+      <% end %>
+    <% end %>
+  </div>
+</article>

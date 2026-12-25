@@ -11,9 +11,12 @@ module User::Avatar
   ].freeze
 
   included do
+    include VerifiedSignedIds
+
     has_one_attached :avatar, dependent: :purge_later do |attachable|
       attachable.variant :thumb, resize_to_fill: [ 256, 256 ], process: :immediately
     end
+    verifies_signed_ids_for :avatar
 
     scope :with_avatars, -> { preload(:account, :avatar_attachment) }
 

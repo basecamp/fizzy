@@ -1,6 +1,7 @@
 class Users::DataExportsController < ApplicationController
   before_action :set_user
   before_action :ensure_current_user
+  honors_idempotency_keys only: :create
   before_action :ensure_export_limit_not_exceeded, only: :create
   before_action :set_export, only: :show
 
@@ -14,7 +15,7 @@ class Users::DataExportsController < ApplicationController
   end
 
   def create
-    @export = @user.data_exports.create!(account: Current.account)
+    @export = idempotently { @user.data_exports.create!(account: Current.account) }
     @export.build_later
 
     respond_to do |format|
@@ -24,6 +25,11 @@ class Users::DataExportsController < ApplicationController
   end
 
   private
+    def replay_idempotent_create(export_id)
+      @export = @user.data_exports.find(export_id)
+      render :show, formats: :json, status: :created
+    end
+
     def set_user
       @user = Current.account.users.find(params[:user_id])
     end

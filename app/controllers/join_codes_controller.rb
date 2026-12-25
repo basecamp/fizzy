@@ -1,5 +1,6 @@
 class JoinCodesController < ApplicationController
   allow_unauthenticated_access
+  ignores_idempotency_keys because: "Joining by code is a browser form, redeemed by its own rule, often before anyone is signed in"
   rate_limit to: 10, within: 3.minutes, only: :create, with: -> { head :too_many_requests }
 
   before_action :set_join_code

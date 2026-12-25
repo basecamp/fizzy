@@ -1,0 +1,4 @@
+<%# Signs out and returns whoever signs in to this same request (Oauth::Authorizations::SwitchesController).
+    It carries the request as the controller rebuilds it, so the switch keeps exactly what was checked. %>
+<%= button_to label, oauth_authorization_switch_path, params: authorization_request_params.merge(local_assigns.slice(:prompt)),
+      class: local_assigns.fetch(:class, "btn btn--plain txt-link txt-small"), form: { data: { turbo: false } } %>

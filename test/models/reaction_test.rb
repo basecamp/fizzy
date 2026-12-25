@@ -41,4 +41,12 @@ class ReactionTest < ActiveSupport::TestCase
 
     assert_empty Reaction.where(id: reaction_ids)
   end
+
+  test "content is 1 to 16 characters, as the column holds" do
+    card = cards(:logo)
+
+    assert card.reactions.new(content: "👍" * 16).valid?
+    assert_not card.reactions.new(content: "👍" * 17).valid?
+    assert_not card.reactions.new(content: "").valid?
+  end
 end

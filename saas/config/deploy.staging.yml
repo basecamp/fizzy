@@ -30,11 +30,14 @@ env:
   clear:
     RAILS_ENV: staging
     RAILS_LOG_LEVEL: fatal # suppress unstructured log lines
+    CONNECTED_APPS_PREVIEW: "true" # Connecting apps is for 37signals staff and invited reviewers until we open it up
+    OAUTH_STAFF_ONLY: "true" # CONNECTED_APPS_PREVIEW's old name, for images from before the rename (a rollback, an older branch). Remove once none can be deployed.
     MYSQL_DATABASE_HOST: fizzy-staging-mysql-primary
     MYSQL_DATABASE_REPLICA_HOST: fizzy-staging-mysql-replica
     MYSQL_SOLID_CABLE_HOST: fizzy-staging-mysql-primary
     MYSQL_SOLID_QUEUE_HOST: fizzy-staging-mysql-primary
   secret:
+    - SURFGUARD_DENIED_NETWORKS
     - RAILS_MASTER_KEY
     - MYSQL_ALTER_PASSWORD
     - MYSQL_ALTER_USER
@@ -43,11 +46,15 @@ env:
     - MYSQL_READONLY_PASSWORD
     - MYSQL_READONLY_USER
     - SECRET_KEY_BASE
+    - OAUTH_TOKEN_PEPPER
     - VAPID_PUBLIC_KEY
     - VAPID_PRIVATE_KEY
     - ACTIVE_STORAGE_ACCESS_KEY_ID
     - ACTIVE_STORAGE_SECRET_ACCESS_KEY
+    - ACTIVE_STORAGE_DIRECT_UPLOAD_ACCESS_KEY_ID
+    - ACTIVE_STORAGE_DIRECT_UPLOAD_SECRET_ACCESS_KEY
     - QUEENBEE_API_TOKEN
+    - QUEENBEE_API_TOKEN_PREVIOUS
     - QUEENBEE_SECRET
     - SIGNAL_ID_SECRET
     - SENTRY_DSN
@@ -71,7 +78,13 @@ env:
 
 accessories:
   load-balancer:
-    image: basecamp/kamal-proxy:lb
+    # Was `:lb`, a moving tag from before the load-balancer features (read targets, writer
+    # affinity) reached a release. Pinned now for the same reason as hotcell's image in
+    # deploy.yml: a reboot pulls whatever the tag names at that moment, so a moving tag makes
+    # what a host runs depend on when it last rebooted. v0.10.0 is the first release with
+    # --client-ip-header, which saas/script/configure-lb-*.sh passes; v0.10.2 adds the AEAD-only
+    # TLS 1.2 ciphers and client timeouts on the public listeners.
+    image: basecamp/kamal-proxy:v0.10.2
     hosts:
       - fizzy-staging-lb-01.sc-chi-int.37signals.com
       - fizzy-staging-lb-101.df-iad-int.37signals.com
@@ -83,8 +96,8 @@ accessories:
       otel_scrape_enabled: true
     options:
       publish:
-        - 80:80
-        - 443:443
+        - "0.0.0.0:80:80"
+        - "0.0.0.0:443:443"
       # NFS mount for certificates
       # See https://3.basecamp.com/2914079/buckets/37331921/todos/9180260061
       mount: type=volume,src=certificates,dst=/certificates,volume-driver=local,volume-opt=type=nfs,volume-opt=device=:/fizzy-staging-certificates,"volume-opt=o=addr=purestorage.sc-chi-int.37signals.com,nfsvers=3,rw,noatime,nconnect=8,soft,timeo=30,retrans=2"

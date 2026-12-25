@@ -125,6 +125,42 @@ class Push::SubscriptionTest < ActiveSupport::TestCase
     assert_not_requested request
   end
 
+  test "rejects a permitted endpoint that resolves to a network the deployment denies" do
+    with_outbound_policy Surfguard::Policy.default.deny("93.184.215.0/24") do
+      stub_dns_resolution("93.184.215.14")
+
+      subscription = Push::Subscription.new(
+        user: users(:david),
+        endpoint: "https://fcm.googleapis.com/fcm/send/abc123",
+        p256dh_key: "test_key",
+        auth_key: "test_auth"
+      )
+
+      assert_not subscription.valid?
+      assert_includes subscription.errors[:endpoint], "resolves to a private or invalid IP address"
+    end
+  end
+
+  test "sends nothing when a saved endpoint's host now resolves to a network the deployment denies" do
+    subscription = Push::Subscription.create!(
+      user: users(:david),
+      endpoint: "https://fcm.googleapis.com/fcm/send/abc123",
+      p256dh_key: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM",
+      auth_key: "tBHItJI5svbpez7KI4CCXg"
+    )
+    request = stub_request(:post, subscription.endpoint).to_return(status: 201)
+
+    with_outbound_policy Surfguard::Policy.default.deny("93.184.215.0/24") do
+      stub_dns_resolution("93.184.215.14")
+
+      Push::Subscription.find(subscription.id)
+        .notification(title: "Test", body: "Test", url: "/test")
+        .deliver(connection: Net::HTTP::Persistent.new(name: "web_push_test"))
+    end
+
+    assert_not_requested request
+  end
+
   test "accepts all permitted push service domains" do
     permitted_endpoints = [
       "https://fcm.googleapis.com/fcm/send/token123",

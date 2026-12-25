@@ -2,6 +2,8 @@ class Cards::CommentsController < ApplicationController
   wrap_parameters :comment, include: %i[ body created_at ]
   include CardScoped
 
+  honors_idempotency_keys only: :create
+
   before_action :set_comment, only: %i[ show edit update destroy ]
   before_action :ensure_creatorship, only: %i[ edit update destroy ]
   before_action :ensure_card_is_commentable, only: :create
@@ -11,11 +13,16 @@ class Cards::CommentsController < ApplicationController
   end
 
   def create
-    @comment = @card.comments.create!(comment_params)
+    @comment = idempotently { @card.comments.create!(comment_params) }
 
     respond_to do |format|
       format.turbo_stream
-      format.json { render :show, status: :created, location: card_comment_path(@card, @comment, format: :json) }
+      format.json { render_created_comment }
+    end
+  rescue ActiveRecord::RecordInvalid => error
+    respond_to do |format|
+      format.turbo_stream { head :unprocessable_entity }
+      format.json { render json: error.record.errors, status: :unprocessable_entity }
     end
   end
 
@@ -32,6 +39,11 @@ class Cards::CommentsController < ApplicationController
       format.turbo_stream
       format.json { render :show }
     end
+  rescue ActiveRecord::RecordInvalid => error
+    respond_to do |format|
+      format.turbo_stream { head :unprocessable_entity }
+      format.json { render json: error.record.errors, status: :unprocessable_entity }
+    end
   end
 
   def destroy
@@ -44,6 +56,15 @@ class Cards::CommentsController < ApplicationController
   end
 
   private
+    def replay_idempotent_create(comment_id)
+      @comment = @card.comments.find(comment_id)
+      render_created_comment
+    end
+
+    def render_created_comment
+      render :show, formats: :json, status: :created, location: card_comment_path(@card, @comment, format: :json)
+    end
+
     def set_comment
       @comment = @card.comments.find(params[:id])
     end

@@ -37,7 +37,11 @@ Gem::Specification.new do |spec|
   spec.add_dependency "yabeda-prometheus-mmap"
   spec.add_dependency "yabeda-puma-plugin"
   spec.add_dependency "yabeda-rails", ">= 0.10"
-  spec.add_dependency "prometheus-client-mmap", "~> 1.4.0"
+  spec.add_dependency "prometheus-client-mmap", "~> 1.7.2"
   spec.add_dependency "console1984"
   spec.add_dependency "audits1984"
+
+  # Kamal 2.13 won't deploy to a kamal-proxy older than v0.10.5, and not all of ours are upgraded yet.
+  # Revert the commit that added this once they are.
+  spec.add_dependency "kamal", "2.12.0"
 end

@@ -55,13 +55,29 @@ jobs:
     steps:
       - name: Install system packages
         timeout-minutes: 10
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libsqlite3-0 libvips curl ffmpeg
+        # The runner image ships a MySQL server the tests don't use (they use the mysql service above).
+        # Installing libmysqlclient-dev upgrades it, and its postinst fails on the runner (8.4.13), so drop it first.
+        run: |
+          sudo apt-get purge -y mysql-server mysql-server-core
+          sudo apt-get update && sudo apt-get install --no-install-recommends -y libmysqlclient-dev libsqlite3-0 libvips curl ffmpeg
+
+      - name: Turn on GTIDs in MySQL
+        if: matrix.db_adapter == 'mysql'
+        # Production's MySQL runs with GTIDs, and read-your-writes waits on them (Deployment::FreshAfter);
+        # the image ships with them off. They can only be turned on in steps.
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          for setting in "enforce_gtid_consistency=ON" "gtid_mode=OFF_PERMISSIVE" "gtid_mode=ON_PERMISSIVE" "gtid_mode=ON"; do
+            docker exec "$MYSQL_CONTAINER" mysql -uroot -e "SET GLOBAL $setting"
+          done
+          docker exec "$MYSQL_CONTAINER" mysql -uroot -e "SELECT @@global.gtid_mode, @@global.enforce_gtid_consistency"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ruby/setup-ruby@14594264cd68ce8a2345dd349bc3d138a4ef85c8 # v1.327.0
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: .ruby-version
           bundler-cache: true
@@ -70,6 +86,8 @@ jobs:
         run: bin/rails db:setup test
 
       - name: Run system tests
+        env:
+          PARALLEL_WORKERS: 1 # system tests can't run reliably in parallel
         run: bin/rails test:system
 
       - name: Upload Trusted Types inventory

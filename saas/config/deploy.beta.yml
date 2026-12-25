@@ -35,6 +35,9 @@ servers:
       - <%= @job_hosts[0] %>: df_iad
     labels:
       otel_scrape_enabled: true
+    env:
+      clear:
+        LOG_JOB_MEMORY: "true"
 
 proxy:
   ssl: false
@@ -48,12 +51,24 @@ env:
     CACHE_NAMESPACE: <%= @beta_number %>
     RAILS_ENV: beta
     RAILS_LOG_LEVEL: fatal # suppress unstructured log lines
+    CONNECTED_APPS_PREVIEW: "true" # Connecting apps is for 37signals staff and invited reviewers until we open it up
+    OAUTH_STAFF_ONLY: "true" # CONNECTED_APPS_PREVIEW's old name, for images from before the rename (a rollback, an older branch). Remove once none can be deployed.
+<% if @beta_number == "1" %>
+    # beta1 is lit for previewers (CONNECTED_APPS_PREVIEW above): OAuth answers, Client ID Metadata Documents are
+    # accepted from the allowlisted hosts in deploy.yml and, with OAUTH_CIMD_OPEN_REGISTRATION, from any other https
+    # host (with a warning on consent), and grants can be audienced to beta1's MCP server.
+    OAUTH_ACCEPTANCE_ENABLED: "true"
+    OAUTH_CIMD_ENABLED: "true"
+    OAUTH_CIMD_OPEN_REGISTRATION: "true"
+    FIZZY_OAUTH_MCP_RESOURCES: "https://beta1-mcp.fizzy-beta.com/mcp"
+<% end %>
     MYSQL_DATABASE_HOST: fizzy-mysql-primary
     MYSQL_DATABASE_REPLICA_HOST: fizzy-mysql-replica
     MYSQL_SOLID_CABLE_HOST: fizzy-mysql-primary
     MYSQL_SOLID_QUEUE_HOST: <%= @solidqueue_db %>
     MYSQL_SOLID_CACHE_HOST: fizzy-beta-solidcache-db-101.df-iad-int.37signals.com
   secret:
+    - SURFGUARD_DENIED_NETWORKS
     - RAILS_MASTER_KEY
     - MYSQL_ALTER_PASSWORD
     - MYSQL_ALTER_USER
@@ -62,11 +77,15 @@ env:
     - MYSQL_READONLY_PASSWORD
     - MYSQL_READONLY_USER
     - SECRET_KEY_BASE
+    - OAUTH_TOKEN_PEPPER
     - VAPID_PUBLIC_KEY
     - VAPID_PRIVATE_KEY
     - ACTIVE_STORAGE_ACCESS_KEY_ID
     - ACTIVE_STORAGE_SECRET_ACCESS_KEY
+    - ACTIVE_STORAGE_DIRECT_UPLOAD_ACCESS_KEY_ID
+    - ACTIVE_STORAGE_DIRECT_UPLOAD_SECRET_ACCESS_KEY
     - QUEENBEE_API_TOKEN
+    - QUEENBEE_API_TOKEN_PREVIOUS
     - QUEENBEE_SECRET
     - SIGNAL_ID_SECRET
     - SENTRY_DSN
@@ -80,13 +99,21 @@ env:
     - APNS_KEY_ID
     - APNS_ENCRYPTION_KEY_B64
     - FCM_ENCRYPTION_KEY_B64
+    # Identity ids of the connected apps preview's reviewers (Oauth::Availability).
+    - CONNECTED_APPS_PREVIEW_REVIEWERS
   tags:
     df_iad:
       PRIMARY_DATACENTER: true
 
 accessories:
   load-balancer:
-    image: basecamp/kamal-proxy:lb
+    # Was `:lb`, a moving tag from before the load-balancer features (read targets, writer
+    # affinity) reached a release. Pinned now for the same reason as hotcell's image in
+    # deploy.yml: a reboot pulls whatever the tag names at that moment, so a moving tag makes
+    # what a host runs depend on when it last rebooted. v0.10.0 is the first release with
+    # --client-ip-header, which saas/script/configure-lb-*.sh passes; v0.10.2 adds the AEAD-only
+    # TLS 1.2 ciphers and client timeouts on the public listeners.
+    image: basecamp/kamal-proxy:v0.10.2
     host: <%= @lb_host %>
     labels:
       otel_role: load-balancer
@@ -94,7 +121,26 @@ accessories:
       otel_scrape_enabled: true
     options:
       publish:
-        - 80:80
-        - 443:443
+        - "0.0.0.0:80:80"
+        - "0.0.0.0:443:443"
     volumes:
       - load-balancer:/home/kamal-proxy/.config/kamal-proxy
+
+  # Hosted Fizzy MCP (see saas/config/deploy.yml), on the beta's one web host. A beta shares production's
+  # database, and an MCP client fronts exactly one resource, so a beta's exchange needs a client row of its
+  # own (fizzy-mcp-server-beta<N>, registered in Oauth::FirstPartyClients), never production's.
+  fizzy_mcp:
+    host: <%= @web_hosts[0] %>
+    proxy:
+      host: beta<%= @beta_number %>-mcp.fizzy-beta.com
+    env:
+      clear:
+        FIZZY_MCP_RESOURCE_URL: "https://beta<%= @beta_number %>-mcp.fizzy-beta.com/mcp"
+        FIZZY_MCP_AUTHORIZATION_SERVER: "https://beta<%= @beta_number %>.fizzy-beta.com"
+        FIZZY_MCP_ALLOWED_ORIGINS: "https://beta<%= @beta_number %>.fizzy-beta.com"
+<% if @beta_number == "1" %>
+        FIZZY_MCP_EXCHANGE_TOKEN_URL: "https://beta1.fizzy-beta.com/oauth/token"
+        FIZZY_MCP_EXCHANGE_CLIENT_ID: "fizzy-mcp-server-beta1"
+      secret:
+        - FIZZY_MCP_EXCHANGE_CLIENT_SECRET
+<% end %>

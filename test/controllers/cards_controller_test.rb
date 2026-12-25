@@ -249,6 +249,102 @@ class CardsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Big if true", card.description.to_plain_text
   end
 
+  test "create as JSON refuses an image signed_id that doesn't verify" do
+    assert_no_difference -> { Card.count } do
+      post board_cards_path(boards(:writebook)),
+        params: { card: { title: "My new card", image: uploaded_moon.attachable_sgid } },
+        as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal [ "must be a file, or the signed_id of an uploaded one" ], @response.parsed_body["image"]
+  end
+
+  test "update as JSON sets the image from an upload's signed_id" do
+    card = cards(:logo)
+
+    patch card_path(card), params: { card: { image: uploaded_moon.signed_id } }, as: :json
+
+    assert_response :success
+    assert_equal "moon.jpg", card.reload.image.filename.to_s
+  end
+
+  test "update as JSON refuses an image signed_id that doesn't verify, changing nothing" do
+    card = cards(:logo)
+    card.image.attach uploaded_moon
+
+    patch card_path(card), params: { card: { title: "Changed", image: "#{uploaded_moon.signed_id}x" } }, as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal [ "must be a file, or the signed_id of an uploaded one" ], @response.parsed_body["image"]
+
+    card.reload
+    assert_not_equal "Changed", card.title
+    assert_equal "moon.jpg", card.image.filename.to_s
+  end
+
+  test "update as JSON refuses another account's upload as the image, changing nothing" do
+    card = cards(:logo)
+    card.image.attach uploaded_moon
+
+    patch card_path(card), params: { card: { title: "Changed", image: uploaded_moon(account: accounts(:initech)).signed_id } }, as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal [ "blob account must match record account" ], @response.parsed_body["image"]
+
+    card.reload
+    assert_not_equal "Changed", card.title
+    assert_equal accounts("37s"), card.image.blob.account
+  end
+
+  test "update as JSON refuses an image already attached to another card" do
+    attached = uploaded_moon
+    cards(:layout).image.attach attached
+
+    patch card_path(cards(:logo)), params: { card: { image: attached.signed_id } }, as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal [ "cannot reuse blob in tracked storage context" ], @response.parsed_body["image"]
+    assert_not cards(:logo).reload.image.attached?
+  end
+
+  test "update as JSON refuses an image whose file was never uploaded" do
+    patch card_path(cards(:logo)), params: { card: { image: never_uploaded.signed_id } }, as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal [ "must be a file, or the signed_id of an uploaded one" ], @response.parsed_body["image"]
+    assert_not cards(:logo).reload.image.attached?
+  end
+
+  test "update as JSON refuses a description embedding another account's upload, changing nothing" do
+    card = cards(:logo)
+    card.update! description: embedding(uploaded_moon)
+
+    patch card_path(card), params: { card: { description: embedding(uploaded_moon(account: accounts(:initech))) } }, as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal [ "blob account must match record account" ], @response.parsed_body["rich_text_description.embeds"]
+    assert_equal [ accounts("37s") ], card.reload.description.embeds.map { it.blob.account }
+  end
+
+  test "update as JSON refuses a description embedding an upload whose file was never uploaded" do
+    card = cards(:logo)
+
+    assert_no_changes -> { card.reload.description.to_s } do
+      patch card_path(card), params: { card: { description: embedding(never_uploaded) } }, as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal [ "must be uploaded files" ], @response.parsed_body["rich_text_description.embeds"]
+  end
+
+  test "update as JSON embeds an upload of the card's account in the description" do
+    patch card_path(cards(:logo)), params: { card: { description: embedding(uploaded_moon) } }, as: :json
+
+    assert_response :success
+    assert_equal [ "moon.jpg" ], cards(:logo).reload.description.embeds.map { it.filename.to_s }
+  end
+
   test "create as JSON with custom created_at" do
     custom_time = Time.utc(2024, 1, 15, 10, 30, 0)
 
@@ -343,4 +439,21 @@ class CardsControllerTest < ActionDispatch::IntegrationTest
 
     assert_not Card.exists?(card.id)
   end
+
+  private
+    def uploaded_moon(account: accounts("37s"))
+      Current.set(account: account) do
+        ActiveStorage::Blob.create_and_upload! io: file_fixture("moon.jpg").open, filename: "moon.jpg", content_type: "image/jpeg"
+      end
+    end
+
+    def never_uploaded
+      Current.set(account: accounts("37s")) do
+        ActiveStorage::Blob.create_before_direct_upload! filename: "moon.jpg", byte_size: 10, checksum: Digest::MD5.base64digest("0123456789"), content_type: "image/jpeg"
+      end
+    end
+
+    def embedding(blob)
+      %(<p>See</p><action-text-attachment sgid="#{blob.attachable_sgid}"></action-text-attachment>)
+    end
 end

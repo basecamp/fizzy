@@ -45,8 +45,13 @@ bin/rails secret
 Once you have one, set it in the `SECRET_KEY_BASE` environment variable:
 
 ```sh
-docker run --env SECRET_KEY_BASE=abcdefabcdef ...
+docker run --env SECRET_KEY_BASE=<the output of bin/rails secret> ...
 ```
+
+Personal access tokens and OAuth credentials are looked up by a keyed digest (HMAC-SHA256) rather than by the token itself.
+By default the key is derived from `SECRET_KEY_BASE`, so **changing `SECRET_KEY_BASE` invalidates every personal access token and every connected OAuth app**: people have to generate new tokens and reconnect their apps.
+To keep tokens working across a change of `SECRET_KEY_BASE`, set the key separately in `OAUTH_TOKEN_PEPPER` (at least 32 characters, for example from `bin/rails secret`).
+Set it before upgrading to a version that digests tokens, or before anyone creates one, and then keep it: changing, adding or removing it later invalidates tokens in the same way.
 
 #### SSL
 
@@ -153,6 +158,22 @@ This is for convenience: typically when you self-host you'll be running a single
 
 If you do want to allow multiple accounts to be created in your instance, set `MULTI_TENANT=true`
 
+#### OAuth (optional)
+
+Fizzy includes an OAuth 2.1 authorization server so that tools such as MCP clients can connect to your account without a personal access token. It is off by default: while it is off, the OAuth discovery, registration, authorization and token endpoints answer 404, and tokens issued through OAuth are not accepted. Personal access tokens work either way.
+
+To turn it on, set `OAUTH_ACCEPTANCE_ENABLED=true`.
+
+If you need to stop new connections in an emergency, also set `OAUTH_ISSUANCE_ENABLED=false`: nothing new can connect and no token is refreshed, while access tokens already issued keep working until they expire, an hour after issue. People can always disconnect apps from their profile, whichever way these are set.
+
+Apps that register themselves (dynamic client registration, which Cursor, Claude Desktop and most MCP clients use) may send people back only to a callback Fizzy accepts:
+
+- a callback on the person's own device: `http://127.0.0.1`, `http://[::1]` or `http://localhost`, on any port;
+- the `cursor://` and `claude://` desktop app schemes;
+- an `https` callback on any host but your Fizzy's own (the host in `BASE_URL`, and the one the registration reached it at), with no username, password or `#fragment` in it.
+
+Plain `http` is refused for anything but those device addresses. Hosted clients, such as VS Code's, call back over `https`, so there's no list of hosts to keep. Because anyone can register an app, the consent screen names the app by the host it sends people back to and says the app hasn't been checked.
+
 ## Importing an existing Fizzy account
 
 You can move an account between Fizzy instances by exporting it on the old instance and uploading the export zip to the new one during signup.
@@ -177,7 +198,7 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      - SECRET_KEY_BASE=abcdefabcdef
+      - SECRET_KEY_BASE=<the output of bin/rails secret>
       - TLS_DOMAIN=fizzy.example.com
       - BASE_URL=https://fizzy.example.com
       - MAILER_FROM_ADDRESS=fizzy@example.com

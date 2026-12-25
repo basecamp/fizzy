@@ -3,6 +3,7 @@ class Account::ImportsController < ApplicationController
 
   disallow_account_scope only: %i[ new create ]
   allow_unauthorized_access only: :show
+  before_action :ensure_import_file_present, only: :create
   before_action :set_import, only: %i[ show ]
   before_action :ensure_accessed_by_owner, only: %i[ show ]
 
@@ -23,6 +24,16 @@ class Account::ImportsController < ApplicationController
   end
 
   private
+    def ensure_import_file_present
+      unless import_file
+        redirect_to new_account_import_path, alert: "Please choose a file to import."
+      end
+    end
+
+    def import_file
+      params[:file] if params[:file].is_a?(ActionDispatch::Http::UploadedFile)
+    end
+
     def set_import
       @import = Current.account.imports.find(params[:id])
     end
@@ -35,7 +46,7 @@ class Account::ImportsController < ApplicationController
       import = nil
 
       Current.set(account: account) do
-        import = account.imports.create!(identity: Current.identity, file: params[:file])
+        import = account.imports.create!(identity: Current.identity, file: import_file)
         import.process_later
       end
 

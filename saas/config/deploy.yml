@@ -1,3 +1,20 @@
+<%
+# What the aliases pass to the console with `app exec -e`. A blank USER (a sandbox, cron, launchd,
+# env -i) leaves a bare "CONSOLE_USER:" that breaks this file's YAML, so fall back to LOGNAME, then
+# the login name, taking only a plain login name, which is safe in every alias's quoting.
+# CONSOLE_REASON is the link that authorized a query. On its way to the console it passes through a
+# single-quoted YAML scalar, Shellwords.split, Thor's -e hash (split at the first colon, so a URL
+# arrives whole), Ruby's String#dump and the remote shell, which expands any ${...} Kamal leaves in.
+# Rather than escape for all five, percent-encode every byte outside a URL's own characters: a link
+# arrives unchanged, and anything else arrives as inert ASCII. coworker's bin/failed-jobs renders
+# both values by these names.
+require "etc"
+console_user = [ ENV["USER"], ENV["LOGNAME"], (Etc.getpwuid.name rescue nil) ] \
+  .find { |name| name.to_s.b.match?(/\A[\w.@-]+\z/) } || "uid-#{Process.uid}"
+console_reason = ENV["CONSOLE_REASON"].to_s.b.strip \
+  .gsub(%r{[^A-Za-z0-9 ._~:/?#\[\]!&()*+,;=%-]}) { |byte| format("%%%02X", byte.ord) } \
+  .shellescape.gsub("'", "''")
+-%>
 service: fizzy
 image: basecamp/fizzy
 asset_path: /rails/public/assets
@@ -50,9 +67,22 @@ env:
     # because development runs the app and its cell as one user, where it must stay unset.
     HOTCELL_ROOT: /run/hotcell
     HOTCELL_GROUP: 10001
+    # The hosts a Client ID Metadata Document may be fetched from (Oauth::ClientMetadata): Claude's,
+    # ChatGPT's, Perplexity's and Muse's. Configuration, not a credential, and inert on its own: nothing is
+    # fetched unless the destination also sets OAUTH_CIMD_ENABLED to "true".
+    OAUTH_CIMD_ALLOWED_HOSTS: "mcp.claude.ai claude.ai claude.com chatgpt.com www.perplexity.ai platform.muse.ai"
 
 proxy:
   ssl: true
+  run:
+    # Kamal 2.13 won't deploy to a proxy older than v0.10.5, and Kamal 2.12 would install v0.9.2.
+    # Changing this takes a `kamal proxy reboot`.
+    version: v0.10.5
+    options:
+      # The load balancers keep idle connections to this proxy open with no time limit, so don't close them
+      # from this end: a request could go down one that is closing. kamal-proxy's default is 60s.
+      # Changing this takes a `kamal proxy reboot`.
+      env: KAMAL_PROXY_IDLE_TIMEOUT=0
 
 registry:
   server: registry.37signals.com
@@ -86,7 +116,7 @@ accessories:
 <%- if ENV.fetch("HOTCELL_IMAGE", "") != "" -%>
     image: <%= ENV["HOTCELL_IMAGE"] %>
 <%- else -%>
-    image: registry.37signals.com/basecamp/fizzy-hotcell:d8c4c8004de0
+    image: registry.37signals.com/basecamp/fizzy-hotcell:a3664fc94f88
 <%- end -%>
     roles: [ web, jobs ]  # a descriptor cannot cross machines, so a cell lives on its caller's host
     # An accessory's own key, not one of the options below. Kamal always emits a --network of its own,
@@ -122,7 +152,47 @@ accessories:
       user: 10001:10001
       pids-limit: 512
 
+# Hosted Fizzy MCP (basecamp/fizzy-mcp-server, `fizzy-mcp http`) on the betas. Production and staging run it
+# as that repo's own Kamal app (its docs/operations/dedicated-deploy.md), which saas/script/configure-lb-mcp.sh
+# routes to. Each beta that runs it names its hosts and its own proxy host. A destination with no proxy host
+# would get an accessory that kamal-proxy routes as a catch-all over the app, so the accessory exists only on
+# those destinations (bc3's basecamp_mcp lesson). Like hotcell, a deploy never touches it; booting it is
+# explicit, and is done a host at a time with saas/bin/mcp-rolling-reboot, never a destination-wide
+# `kamal accessory reboot` (which stops every copy at once).
+#
+# Dark: no FIZZY_MCP_EXCHANGE_* is set, so the server refuses every token and holds no Fizzy credential.
+# Lighting a destination means Fizzy serving the delegation exchange there (hosted plan, phases B-C), the
+# fizzy-mcp-server client and its secret provisioned, and the exchange env and secret added to that
+# destination's file.
+<%- if ENV["KAMAL_DESTINATION"] == "beta" || ENV["KAMAL_DESTINATION"].to_s.match?(/\Abeta\d+\z/) -%>
+  fizzy_mcp:
+    # The digest basecamp/fizzy-mcp-server's scripts/build-image.sh printed for v0.2.9, built from the
+    # cosign-verified release archives. Hosts boot exactly this content or nothing; bump it only to
+    # another digest that script prints.
+    image: registry.37signals.com/basecamp/fizzy-mcp-server:v0.2.9@sha256:8a7831f3dd1e2dfdda65f6c3b8f45871903f3e068abbcd88bbbe3a98cc9f97ed
+    proxy:
+      app_port: 8080
+      # A request runs at most 45s (hosted.RequestBudget); the server's write timeout is 60s.
+      response_timeout: 60
+      # Keep the load balancer's X-Forwarded-For, whose first entry is the client (the LB's fizzy_mcp
+      # service sets it from True-Client-IP: saas/script/configure-lb-mcp.sh). The server keys its
+      # exchange budget on that entry (FIZZY_MCP_TRUST_PROXY, fizzy-mcp-server#16).
+      forward_headers: true
+      healthcheck:
+        path: /up
+    env:
+      clear:
+        FIZZY_MCP_ADDR: ":8080"
+        FIZZY_MCP_TRUST_PROXY: "true"
+    options:
+      memory: 256m
+      dns-opt: [ "ndots:1", "no-aaaa" ]
+      # On SIGTERM the server stops taking requests and waits up to 30s for the ones in flight. Docker's
+      # default 10s grace would kill it mid-drain.
+      stop-timeout: 35
+<%- end -%>
+
 aliases:
-  console: app exec -i --reuse -e CONSOLE_USER:<%= ENV["USER"] %> "bin/rails console"
-  query: 'app exec -q --reuse -p -e CONSOLE_USER:<%= ENV["USER"] %> CLAUDECODE:<%= ENV["CLAUDECODE"] %> CODEX_THREAD_ID:<%= ENV["CODEX_THREAD_ID"] %> "bin/rails query"'
-  ssh: app exec -i --reuse -e CONSOLE_USER:<%= ENV["USER"] %> /bin/bash
+  console: app exec -i --reuse -e CONSOLE_USER:<%= console_user %> "bin/rails console"
+  query: 'app exec -q --reuse -p -e CONSOLE_USER:<%= console_user %> CLAUDECODE:<%= ENV["CLAUDECODE"] %> CODEX_THREAD_ID:<%= ENV["CODEX_THREAD_ID"] %> CONSOLE_REASON:<%= console_reason %> "bin/rails query"'
+  ssh: app exec -i --reuse -e CONSOLE_USER:<%= console_user %> /bin/bash
