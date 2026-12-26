@@ -82,6 +82,11 @@ class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
     # Suppress all permission prompts by automatically denying them.
     opts.add_argument("--deny-permission-prompts")
     opts.add_argument("--enable-automation")
+    # Before Chrome 161, garbage collection in the service worker can abort a script served from Cache
+    # Storage if V8's compiled code is stored with it (https://crbug.com/587018903). The page's
+    # JavaScript then never runs, and sign_in_as stays on the session transfer page. This flag stops
+    # pages from storing compiled code. Remove it once CI runs Chrome 161.
+    opts.add_argument("--v8-cache-options=none")
   end
 
   Capybara.register_driver :chrome_headless do |app|
