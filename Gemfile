@@ -70,6 +70,7 @@ group :test do
   gem "capybara"
   gem "minitest-reporters", github: "minitest-reporters/minitest-reporters", ref: "9830de854af845fe33638f7f2fb2c81006186f35", require: false # unreleased progress bar fix, https://github.com/minitest-reporters/minitest-reporters/pull/373
   gem "mocha"
+  gem "rails-jsdom", "~> 0.2"
   gem "selenium-webdriver"
   gem "vcr"
   gem "webmock"
