@@ -15,6 +15,20 @@ class User::AvatarTest < ActiveSupport::TestCase
     assert_equal users(:david).avatar.blob, users(:david).avatar_thumbnail.blob
   end
 
+  test "avatar_version changes when the avatar or the initials change" do
+    user = users(:david)
+    initial = user.avatar_version
+
+    user.avatar.attach(io: File.open(file_fixture("moon.jpg")), filename: "moon.jpg", content_type: "image/jpeg")
+    attached = user.reload.avatar_version
+    assert_not_equal initial, attached
+
+    user.update!(name: "Someone Else")
+    assert_not_equal attached, user.avatar_version
+
+    assert_equal user.avatar_version, User.find(user.id).avatar_version
+  end
+
   test "allows valid image content types" do
     users(:david).avatar.attach(io: File.open(file_fixture("moon.jpg")), filename: "test.jpg", content_type: "image/jpeg")
 
