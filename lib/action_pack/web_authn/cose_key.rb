@@ -135,7 +135,7 @@ class ActionPack::WebAuthn::CoseKey
         OpenSSL::ASN1::BitString(public_key_bytes)
       ])
 
-      OpenSSL::PKey::EC.new(asn1.to_der)
+      OpenSSL::PKey.read(asn1.to_der)
     rescue OpenSSL::PKey::PKeyError => error
       raise ActionPack::WebAuthn::InvalidKeyError, "Invalid EC2 key: #{error.message}"
     end
