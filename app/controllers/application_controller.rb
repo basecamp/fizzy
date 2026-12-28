@@ -18,7 +18,8 @@ class ApplicationController < ActionController::Base
   # spelled with CSS escapes (GHSA-m3x9-938q-5767), javascript: and data:text/html URIs spelled
   # with character references (GHSA-p9wj-w8xq-vjx6, GHSA-jcff-cj73-4w4f), and unescaped < and >
   # in attribute values (GHSA-h6v6-rg66-fqj4).
-  RENDERING_VERSION = "v3"
+  # v4: rich text could keep a value nested in a style's var() that the rest of a style can't have.
+  RENDERING_VERSION = "v4"
 
   fragment_cache_key RENDERING_VERSION
   etag { RENDERING_VERSION }
