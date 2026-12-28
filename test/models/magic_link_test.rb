@@ -45,6 +45,26 @@ class MagicLinkTest < ActiveSupport::TestCase
     assert_nil MagicLink.consume(nil)
   end
 
+  test "consume rejects a magic link that expires between load and delete" do
+    magic_link = MagicLink.create!(identity: identities(:kevin))
+    loaded = MagicLink.active.find_by(code: magic_link.code)
+
+    travel MagicLink::EXPIRATION_TIME + 1.second do
+      assert_nil loaded.consume
+    end
+
+    assert MagicLink.exists?(magic_link.id)
+  end
+
+  test "consume is atomic: only one holder of a shared code wins" do
+    magic_link = MagicLink.create!(identity: identities(:kevin))
+    one = MagicLink.active.find_by(code: magic_link.code)
+    two = MagicLink.active.find_by(code: magic_link.code)
+
+    assert_equal magic_link, one.consume
+    assert_nil two.consume
+  end
+
   test "cleanup" do
     active_link = MagicLink.create!(identity: identities(:kevin))
     expired_link = MagicLink.create!(identity: identities(:kevin))
