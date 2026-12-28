@@ -32,6 +32,19 @@ class Storage::NoReuseTest < ActiveSupport::TestCase
     assert_equal 1, ActiveStorage::Attachment.where(blob_id: blob.id).count
   end
 
+  test "rejects an image the description embeds in the same save" do
+    blob = ActiveStorage::Blob.create_and_upload! \
+      io: file_fixture("moon.jpg").open,
+      filename: "moon.jpg",
+      content_type: "image/jpeg"
+
+    card = @board.cards.create!(title: "Card", creator: users(:david))
+
+    assert_not card.update(description: ActionText::Attachment.from_attachable(blob).to_html, image: blob.signed_id)
+    assert_equal [ "cannot reuse blob in tracked storage context" ], card.errors[:image]
+    assert_not ActiveStorage::Attachment.exists?(blob_id: blob.id)
+  end
+
   test "allows reuse for ActionText embeds" do
     file = file_fixture("moon.jpg")
     blob = ActiveStorage::Blob.create_and_upload! \
