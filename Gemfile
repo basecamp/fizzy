@@ -33,7 +33,7 @@ gem "geared_pagination", bc: "geared_pagination", ref: "198a76a1c9514ae69bcc0cc4
 gem "rqrcode"
 gem "rouge"
 gem "jbuilder"
-gem "lexxy", "1.0.4"
+gem "lexxy", "1.0.7"
 gem "image_processing", "~> 2.3"
 gem "ruby-vips", require: false # image_processing 2 no longer depends on it; Active Storage loads it itself
 gem "platform_agent"
