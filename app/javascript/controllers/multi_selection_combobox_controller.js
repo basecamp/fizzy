@@ -9,7 +9,8 @@ export default class extends Controller {
     selectPropertyName: { type: String, default: "aria-checked" },
     defaultValue: String,
     noSelectionLabel: { type: String, default: "No selection" },
-    labelPrefix: String
+    labelPrefix: String,
+    labelConjunction: { type: String, default: "or" }
   }
 
   connect() {
@@ -46,8 +47,8 @@ export default class extends Controller {
 
     const labels = this.#selectedItems.map(item => item.dataset.multiSelectionComboboxLabel)
     const sentence = toSentence(labels, {
-      two_words_connector: " or ",
-      last_word_connector: ", or "
+      two_words_connector: ` ${this.labelConjunctionValue} `,
+      last_word_connector: `, ${this.labelConjunctionValue} `
     })
 
     return this.hasLabelPrefixValue ? `${this.labelPrefixValue} ${sentence}` : sentence

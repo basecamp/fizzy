@@ -5,7 +5,7 @@ module Card::Taggable
     has_many :taggings, dependent: :destroy
     has_many :tags, through: :taggings
 
-    scope :tagged_with, ->(tags) { joins(:taggings).where(taggings: { tag: tags }) }
+    scope :tagged_with, ->(tags) { where(id: Tagging.where(tag: tags).select(:card_id)) }
   end
 
   def toggle_tag_with(title)
