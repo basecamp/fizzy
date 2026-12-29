@@ -23,7 +23,7 @@ module Fizzy
               next unless named_variant.process(record) == :immediately
 
               begin
-                blob.variant(named_variant.transformations).processed
+                blob.variant(named_variant.transformations_for(record)).processed
               rescue Cell::UnprocessableAttachment => error
                 Rails.error.report error, handled: true, severity: :info
               end

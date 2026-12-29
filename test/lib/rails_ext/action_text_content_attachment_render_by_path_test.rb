@@ -5,23 +5,37 @@ class ActionTextContentAttachmentRenderByPathTest < ActiveSupport::TestCase
     assert_equal "<p>abc</p>", content_attachment.to_html.strip
   end
 
+  test "renders the nested content in a JSON request" do
+    in_json_request do
+      assert_equal "<p>abc</p>", content_attachment.to_html.strip
+    end
+  end
+
   test "the upstream implementation this patch replaces still needs replacing" do
     upstream = ActionText::Attachables::ContentAttachment.instance_method(:to_html).super_method
 
     assert_equal ActionText::Attachables::ContentAttachment, upstream&.owner,
       "Rails no longer defines ContentAttachment#to_html itself"
 
-    error = assert_raises NoMethodError, removal_guidance do
-      upstream.bind(content_attachment).call
+    in_json_request do
+      assert_raises ActionView::MissingTemplate, removal_guidance do
+        upstream.bind_call(content_attachment)
+      end
     end
-
-    assert_match(/include\?/, error.message, removal_guidance)
   end
 
   private
     def removal_guidance
-      "Rails renders content attachments by partial path now (rails/rails#58755), so delete " \
+      "Rails renders content attachments as HTML in a JSON request now, so delete " \
         "lib/rails_ext/action_text_content_attachment_render_by_path.rb and this test"
+    end
+
+    def in_json_request(&block)
+      controller = ActionController::Base.new
+      controller.set_request! ActionDispatch::TestRequest.create("HTTP_ACCEPT" => "application/json")
+      controller.formats = [ :json ]
+
+      ActionText::Content.with_renderer controller, &block
     end
 
     def content_attachment
