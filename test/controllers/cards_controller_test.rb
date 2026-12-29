@@ -308,6 +308,19 @@ class CardsControllerTest < ActionDispatch::IntegrationTest
     assert_not cards(:logo).reload.image.attached?
   end
 
+  test "update as JSON refuses an image the description embeds in the same update, changing nothing" do
+    card = cards(:logo)
+    upload = uploaded_moon
+
+    assert_no_changes -> { card.reload.description.to_s } do
+      patch card_path(card), params: { card: { description: embedding(upload), image: upload.signed_id } }, as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal [ "cannot reuse blob in tracked storage context" ], @response.parsed_body["image"]
+    assert_not card.image.attached?
+  end
+
   test "update as JSON refuses an image whose file was never uploaded" do
     patch card_path(cards(:logo)), params: { card: { image: never_uploaded.signed_id } }, as: :json
 

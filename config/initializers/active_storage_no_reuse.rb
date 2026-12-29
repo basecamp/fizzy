@@ -53,9 +53,15 @@ ActiveSupport.on_load(:active_storage_attachment) do
           .where.not(id: id)
           .exists?
 
-        if existing
+        if existing || embedded_in_record_rich_text?
           errors.add(:blob_id, "cannot reuse blob in tracked storage context")
         end
+      end
+    end
+
+    def embedded_in_record_rich_text?
+      record.class.rich_text_association_names.any? do |name|
+        record.association(name).target&.body&.attachables&.include?(blob)
       end
     end
 
