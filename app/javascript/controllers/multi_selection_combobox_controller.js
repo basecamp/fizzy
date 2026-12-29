@@ -24,6 +24,7 @@ export default class extends Controller {
   }
 
   refresh() {
+    this.#sortItems()
     this.labelTarget.textContent = this.#selectedLabel
     this.#updateHiddenFields()
     this.#updateFilterShow()
@@ -31,6 +32,7 @@ export default class extends Controller {
 
   clear(event) {
     this.#deselectAll()
+    this.#sortItems()
     this.#updateHiddenFields()
     this.labelTarget.textContent = this.#selectedLabel
     this.#updateFilterShow()
@@ -64,6 +66,7 @@ export default class extends Controller {
       item.setAttribute(this.selectPropertyNameValue, "true")
     }
 
+    this.#sortItems()
     this.#updateHiddenFields()
     if (item.dataset.multiSelectionFieldName) {
       this.#renameHiddenFields(item.dataset.multiSelectionFieldName)
@@ -124,6 +127,26 @@ export default class extends Controller {
       field.value = value
       this.element.appendChild(field)
     })
+  }
+
+  #sortItems() {
+    const items = this.itemTargets
+    items.forEach((item, index) => item.dataset.multiSelectionComboboxPosition ??= index)
+
+    const sortedItems = items.toSorted((a, b) => this.#sortRank(a) - this.#sortRank(b) || this.#originalPosition(a) - this.#originalPosition(b))
+
+    if (sortedItems.some((item, index) => item !== items[index])) {
+      items[0].parentElement.append(...sortedItems)
+    }
+  }
+
+  #sortRank(item) {
+    if (this.#isExclusiveSelection(item)) return 0
+    return item.getAttribute(this.selectPropertyNameValue) === "true" ? 1 : 2
+  }
+
+  #originalPosition(item) {
+    return Number(item.dataset.multiSelectionComboboxPosition)
   }
 
   #updateFilterShow() {
