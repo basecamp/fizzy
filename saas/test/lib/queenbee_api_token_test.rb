@@ -27,7 +27,69 @@ class QueenbeeApiTokenTest < ActiveSupport::TestCase
     assert_not Queenbee::ApiToken.valid?("")
   end
 
+  test "development and test fall back to a default when the token is missing or blank" do
+    [ nil, "", " " ].each do |value|
+      prepare_with "QUEENBEE_API_TOKEN" => value, "QUEENBEE_API_TOKEN_PREVIOUS" => value
+
+      assert_equal "fizzy-development-token", Queenbee::ApiToken.token
+      assert_nil Queenbee::ApiToken.previous_token
+    end
+  end
+
+  test "a deployed app boots with the tokens it's given" do
+    as_deployed do
+      prepare_with "QUEENBEE_API_TOKEN" => "current-token", "QUEENBEE_API_TOKEN_PREVIOUS" => "previous-token"
+    end
+
+    assert_equal "current-token", Queenbee::ApiToken.token
+    assert_equal "previous-token", Queenbee::ApiToken.previous_token
+  end
+
+  test "a deployed app refuses to boot when the token is missing or blank" do
+    [ nil, "", " " ].each do |value|
+      error = assert_raises Fizzy::Saas::QueenbeeApiToken::MissingToken do
+        as_deployed { prepare_with "QUEENBEE_API_TOKEN" => value, "QUEENBEE_API_TOKEN_PREVIOUS" => nil }
+      end
+
+      assert_match(/\AQUEENBEE_API_TOKEN is missing or blank/, error.message)
+    end
+  end
+
+  test "a deployed app refuses to boot when the previous token is set but blank" do
+    [ "", " " ].each do |value|
+      error = assert_raises Fizzy::Saas::QueenbeeApiToken::MissingToken do
+        as_deployed { prepare_with "QUEENBEE_API_TOKEN" => "current-token", "QUEENBEE_API_TOKEN_PREVIOUS" => value }
+      end
+
+      assert_match(/\AQUEENBEE_API_TOKEN_PREVIOUS is set but blank/, error.message)
+    end
+  end
+
+  test "a deployed app boots without a previous token" do
+    as_deployed { prepare_with "QUEENBEE_API_TOKEN" => "current-token", "QUEENBEE_API_TOKEN_PREVIOUS" => nil }
+
+    assert_equal "current-token", Queenbee::ApiToken.token
+    assert_nil Queenbee::ApiToken.previous_token
+  end
+
+  test "asset precompilation boots without a token, and accepts none" do
+    as_deployed do
+      prepare_with "QUEENBEE_API_TOKEN" => nil, "QUEENBEE_API_TOKEN_PREVIOUS" => nil, "SECRET_KEY_BASE_DUMMY" => "1"
+    end
+
+    assert_nil Queenbee::ApiToken.token
+    assert_not Queenbee::ApiToken.valid?("fizzy-development-token")
+  end
+
   private
+    # Unstubbed by hand so that nothing after the block, teardown included, runs as a deployed app.
+    def as_deployed
+      Rails.env.stubs(:local?).returns(false)
+      yield
+    ensure
+      Rails.env.unstub(:local?)
+    end
+
     def prepare_with(vars)
       with_env(vars) { Rails.application.reloader.prepare! }
     end

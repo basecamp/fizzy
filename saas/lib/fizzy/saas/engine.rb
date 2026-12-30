@@ -6,6 +6,7 @@ require_relative "cell"
 require_relative "unprocessable_attachments"
 require_relative "hotcell_pdf_previewer"
 require_relative "oauth_audit_log"
+require_relative "queenbee_api_token"
 require_relative "sentry_sql_redaction"
 require_relative "job_memory"
 require_relative "client_geo_logging"
@@ -251,11 +252,10 @@ module Fizzy
 
         Queenbee::Subscription.short_names = Subscription::SHORT_NAMES
 
-        # Default to local dev QB token if not set
-        Queenbee::ApiToken.token = ENV.fetch("QUEENBEE_API_TOKEN") { "69a4cfb8705913e6323f7b4c0c0cff9bd8df37da532f4375b85e9655b8100bb023591b48d308205092aa0a04dd28cb6c62d6798364a6f44cc1e675814eb148a1" } # gitleaks:allow development-only token
+        Queenbee::ApiToken.token = QueenbeeApiToken.current
         # Accepted alongside the current token while a rotation is under way. Outside one it holds the
         # same value; unset (development, test) it accepts nothing extra.
-        Queenbee::ApiToken.previous_token = ENV["QUEENBEE_API_TOKEN_PREVIOUS"]
+        Queenbee::ApiToken.previous_token = QueenbeeApiToken.previous
 
         Subscription::SHORT_NAMES.each do |short_name|
           const_name = "#{short_name}Subscription"

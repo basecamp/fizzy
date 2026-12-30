@@ -140,6 +140,8 @@ Anything under `saas/hotcell/` that the image copies in, or a hotcell gem moving
 
 Fizzy is deployed with [Kamal](https://kamal-deploy.org/). You'll need to have the 1Password CLI set up in order to access the secrets that are used when deploying. Provided you have that, it should be as simple as `bin/kamal deploy -d <destination>`.
 
+Every destination has to set `QUEENBEE_API_TOKEN`: Fizzy refuses to boot when it's missing or blank. Only development and test have a default, `fizzy-development-token`.
+
 ## Handbook
 
 See the [Fizzy handbook](https://handbooks.37signals.works/18/fizzy) for runbooks and more.
