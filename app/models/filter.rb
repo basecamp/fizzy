@@ -28,7 +28,7 @@ class Filter < ApplicationRecord
       result = result.assigned_to(assignees.ids) if assignees.present?
       result = result.where(creator_id: creators.ids) if creators.present?
       result = filter_boards(result) if boards.present?
-      result = result.tagged_with(tags.ids) if tags.present?
+      result = tags.ids.reduce(result) { |result, tag_id| result.tagged_with(tag_id) }
       result = result.where(cards: { created_at: creation_window }) if creation_window
       result = result.closed_at_window(closure_window) if closure_window
       result = result.closed_by(closers) if closers.present?
@@ -68,7 +68,7 @@ class Filter < ApplicationRecord
   private
     def filter_boards(relation)
       relation = relation.where(cards: { account_id: creator.account_id }).where(board: boards.ids)
-      if joins_has_many?
+      if narrows_by_has_many?
         relation
       else
         # Pin the (account_id, last_active_at, status) index so the ordered page is served by a reverse scan, not a filesort.
@@ -76,10 +76,10 @@ class Filter < ApplicationRecord
       end
     end
 
-    # Assignee, tag, and term filters add a has-many join that fans a card into
-    # several rows; the ordered reverse scan loses to a different plan then, so
-    # the pin only applies without them.
-    def joins_has_many?
+    # Assignee, tag, and term filters narrow the cards by a has-many; the ordered
+    # reverse scan can lose to a plan that starts from the has-many then, so the
+    # pin only applies without them.
+    def narrows_by_has_many?
       assignees.present? || tags.present? || terms.present?
     end
 

@@ -24,10 +24,11 @@ __Query Parameters:__
 | `closure` | Filter by closure date: `today`, `yesterday`, `thisweek`, `lastweek`, `thismonth`, `lastmonth`, `thisyear`, `lastyear` |
 | `terms[]` | Search terms to filter cards |
 
-Repeated `column_ids[]` values are ORed together. Other filters combine with AND.
+Different filters combine with AND. Repeated `tag_ids[]` values are also ANDed together: a card must have every tag. Repeated values of the other `_ids[]` filters are ORed together.
 
-Example:
+Examples:
 - `column_ids[]=03f...` — cards in a workflow column by ID
+- `tag_ids[]=03f...&tag_ids[]=03g...` — cards with both tags
 
 __Response:__
 

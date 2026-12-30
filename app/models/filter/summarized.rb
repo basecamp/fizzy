@@ -18,7 +18,7 @@ module Filter::Summarized
 
     def tag_summary
       if tags.any?
-        "#{tags.map(&:hashtag).to_choice_sentence}"
+        tags.map(&:hashtag).to_sentence
       end
     end
 

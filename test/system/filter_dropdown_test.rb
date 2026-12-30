@@ -34,11 +34,30 @@ class FilterDropdownTest < ApplicationSystemTestCase
     assert_options "Assigned to JZ", [ "No one", "JZ", "David", "Jason", "Kevin" ]
   end
 
+  test "selecting several tags narrows the cards" do
+    accounts("37s").tags.create!(title: "zebra")
+
+    visit cards_url(tag_ids: [ tags(:mobile).id ])
+    assert_filtered_cards cards(:layout), cards(:text)
+
+    toggle_option "#mobile", "#web"
+    assert_options "#mobile and #web", [ "#mobile", "#web", "#zebra" ]
+    assert_filtered_cards cards(:layout)
+
+    toggle_option "#mobile and #web", "#zebra"
+    assert_options "#mobile, #web, and #zebra", [ "#mobile", "#web", "#zebra" ]
+  end
+
   private
     def assert_options(label, options)
       within ".quick-filter", text: label do
         assert_equal options, all("[role=checkbox]", visible: :all).map { it["data-multi-selection-combobox-label"] }
       end
+    end
+
+    def assert_filtered_cards(*cards)
+      assert_selector "#cards_container .card", count: cards.size
+      cards.each { |card| assert_selector "#cards_container .card", text: card.title }
     end
 
     def toggle_option(label, option)

@@ -34,6 +34,21 @@ class FilterTest < ActiveSupport::TestCase
     assert_equal [ cards(:logo), cards(:layout) ], filter.cards
   end
 
+  test "cards have every selected tag" do
+    assert_equal cards(:logo, :layout).to_set, filter_cards(tag_ids: [ tags(:web).id ])
+    assert_equal [ cards(:layout) ].to_set, filter_cards(tag_ids: [ tags(:web).id, tags(:mobile).id ])
+    assert_empty filter_cards(tag_ids: [ tags(:web).id, tags(:mobile).id, accounts("37s").tags.create!(title: "zebra").id ])
+  end
+
+  test "cards have any selected assignee and every selected tag" do
+    assignee_ids = [ users(:jz).id, users(:kevin).id ]
+    cards(:text).assignments.create!(assignee: users(:kevin), assigner: users(:david))
+
+    assert_equal cards(:logo, :layout, :text).to_set, filter_cards(assignee_ids: assignee_ids)
+    assert_equal cards(:layout, :text).to_set, filter_cards(assignee_ids: assignee_ids, tag_ids: [ tags(:mobile).id ])
+    assert_equal [ cards(:layout) ].to_set, filter_cards(assignee_ids: assignee_ids, tag_ids: [ tags(:mobile).id, tags(:web).id ])
+  end
+
   test "can't see cards in boards that aren't accessible" do
     boards(:writebook).update! all_access: false
     boards(:writebook).accesses.revoke_from users(:david)
@@ -120,6 +135,9 @@ class FilterTest < ActiveSupport::TestCase
   test "summary" do
     assert_equal "Newest, #mobile, and assigned to JZ", filters(:jz_assignments).summary
 
+    filters(:jz_assignments).update!(assignees: users(:jz, :kevin), tags: tags(:mobile, :web))
+    assert_equal "Newest, #mobile and #web, and assigned to JZ or Kevin", filters(:jz_assignments).summary
+
     filters(:jz_assignments).update!(assignees: [], tags: [], boards: [ boards(:writebook) ])
     assert_equal "Newest", filters(:jz_assignments).summary
 
@@ -203,4 +221,9 @@ class FilterTest < ActiveSupport::TestCase
     assert_not_includes filter.board_titles, "Writebook"
     assert_not_includes filter.board_titles, "Private board"
   end
+
+  private
+    def filter_cards(**params)
+      users(:david).filters.new(params).cards.to_set
+    end
 end
