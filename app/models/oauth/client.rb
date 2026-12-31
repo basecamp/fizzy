@@ -60,6 +60,7 @@ class Oauth::Client < ApplicationRecord
   validate :redirect_uris_are_valid
   validate :protected_resource_is_valid
   validate :added_https_hosts_are_not_ours, if: -> { dynamically_registered? && (new_record? || redirect_uris_changed?) }
+  validate :secret_holders_redirect_remotely, if: -> { dynamically_registered? && confidential? && (new_record? || redirect_uris_changed? || token_endpoint_auth_method_changed?) }
 
   # A confidential client's secret is stored as a digest (TokenDigester). The
   # raw secret exists only in memory on the record that generated it, for the
@@ -387,6 +388,22 @@ class Oauth::Client < ApplicationRecord
       if ours.any?
         errors.add :redirect_uris, "names an https host this server runs, which dynamic registration can't use: #{ours.join(", ")}"
       end
+    end
+
+    # A self-registered client holding a secret calls back only over https to
+    # a remote host (Oauth.remote_https_redirect?). Judged when a write sets
+    # its callbacks or makes it confidential, as added_https_hosts_are_not_ours
+    # is, so a client stored before the rule keeps working.
+    def secret_holders_redirect_remotely
+      unless redirect_uris.all? { |uri| remote_https_uri?(uri) }
+        errors.add :redirect_uris, "must all be https to a remote host for a dynamically registered client holding a secret"
+      end
+    end
+
+    def remote_https_uri?(uri)
+      uri.is_a?(String) && Oauth.remote_https_redirect?(URI.parse(uri))
+    rescue URI::InvalidURIError
+      false
     end
 
     def https_hosts(uris)
