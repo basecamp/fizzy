@@ -10,8 +10,9 @@ class Oauth::ClientsController < Oauth::BaseController
   rate_limit to: 10, within: 1.minute, only: :create, with: :oauth_rate_limit_exceeded
   before_action :require_single_valued_parameters
   before_action :validate_redirect_uris
-  before_action :validate_redirect_uri_origins
   before_action :validate_auth_method
+  before_action :validate_secret_redirect_uris
+  before_action :validate_redirect_uri_origins
 
   def create
     client = Oauth::Client.create! \
@@ -71,6 +72,26 @@ class Oauth::ClientsController < Oauth::BaseController
       unless performed? || registered_auth_method.in?(Oauth::Client::AUTH_METHODS)
         oauth_error "invalid_client_metadata", "token_endpoint_auth_method must be one of #{Oauth::Client::AUTH_METHODS.join(", ")}"
       end
+    end
+
+    # Judged before origins, so a registration asking for a secret hears why
+    # its loopback or app-scheme callback is refused, rather than that
+    # registration accepts one.
+    def validate_secret_redirect_uris
+      if !performed? && registered_auth_method.in?(Oauth::Client::SECRET_AUTH_METHODS) && !all_remote_https_uris?(params[:redirect_uris])
+        oauth_error "invalid_redirect_uri", "A registration asking for a client secret may register only https redirect URIs on a remote host: " \
+          "an app calling back to a loopback address or an app scheme runs on the device and registers with token_endpoint_auth_method none"
+      end
+    end
+
+    def all_remote_https_uris?(uris)
+      uris.is_a?(Array) && uris.all? { |uri| uri.is_a?(String) && remote_https_uri?(uri) }
+    end
+
+    def remote_https_uri?(uri)
+      Oauth.remote_https_redirect?(URI.parse(uri))
+    rescue URI::InvalidURIError
+      false
     end
 
     def registered_auth_method

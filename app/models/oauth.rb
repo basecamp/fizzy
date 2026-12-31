@@ -99,9 +99,10 @@ module Oauth
   # octets: 0-255, with no leading zeroes.
   DECIMAL_OCTET = /(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)/
   DOTTED_QUAD = /\A#{DECIMAL_OCTET}(?:\.#{DECIMAL_OCTET}){3}\z/
+  NUMERIC_LAST_LABEL = /(?:\A|\.)(?:\d+|0x\h*)\z/i
 
   def self.plain_host?(host)
-    if host.match?(/(?:\A|\.)(?:\d+|0x\h*)\z/i)
+    if host.match?(NUMERIC_LAST_LABEL)
       host.match?(DOTTED_QUAD)
     else
       host.match?(PLAIN_HOST)
@@ -198,6 +199,42 @@ module Oauth
   # A remote https redirect a registration may add: on any host but ours.
   def self.dcr_admissible_https_redirect?(uri, serving_host: nil)
     uri.scheme&.downcase != "https" || !dcr_own_redirect_host?(uri.host, serving_host: serving_host)
+  end
+
+  # A client holding a secret keeps it on a server, which calls back over
+  # https to a host other than the person's own machine. An app calling back
+  # to a loopback address or an app scheme runs on the device, can't keep a
+  # secret, and registers public. As Basecamp and HEY hold it.
+  def self.remote_https_redirect?(uri)
+    uri.scheme&.downcase == "https" && uri.hostname.present? && !device_host?(uri.hostname)
+  end
+
+  # 0.0.0.0/8 reaches this machine as loopback does.
+  THIS_NETWORK = IPAddr.new("0.0.0.0/8")
+
+  # The person's own machine, by name or address, as a browser would resolve
+  # it, without a DNS lookup: localhost and *.localhost, 127.0.0.0/8,
+  # 0.0.0.0/8, ::1 and ::, and their IPv4-mapped forms, in any case, with or
+  # without a trailing dot. A host whose last label is a number is one a
+  # browser reads as IPv4 in forms IPAddr doesn't take (127.1, 2130706433,
+  # 0x7f000001 and 0177.0.0.1 are all 127.0.0.1), so anything of that shape
+  # but a canonical dotted quad counts as the device rather than being decoded.
+  def self.device_host?(host)
+    name = host.to_s.downcase.delete_suffix(".")
+
+    name == "localhost" || name.end_with?(".localhost") || noncanonical_ipv4_host?(name) || device_ip?(name)
+  end
+
+  def self.noncanonical_ipv4_host?(name)
+    !name.include?(":") && name.match?(NUMERIC_LAST_LABEL) && !name.match?(DOTTED_QUAD)
+  end
+
+  def self.device_ip?(host)
+    address = IPAddr.new(host.delete_prefix("[").delete_suffix("]")).native
+
+    address.loopback? || (address.ipv4? && THIS_NETWORK.include?(address)) || (address.ipv6? && address.to_i.zero?)
+  rescue IPAddr::Error
+    false
   end
 
   def self.table_name_prefix

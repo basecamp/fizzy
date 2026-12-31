@@ -308,6 +308,48 @@ class Oauth::ClientTest < ActiveSupport::TestCase
     assert_equal TokenDigester.digest(client.raw_client_secret), client.reload.client_secret_digest
   end
 
+  SECRET_REDIRECT_ERROR = "must all be https to a remote host for a dynamically registered client holding a secret"
+
+  test "a dynamically registered client holding a secret calls back only over https to a remote host" do
+    OauthDeviceRedirectsTestHelper::DEVICE_REDIRECTS.each do |uri|
+      Oauth::Client::SECRET_AUTH_METHODS.each do |auth_method|
+        client = Oauth::Client.new(name: "Hosted", redirect_uris: [ uri ], token_endpoint_auth_method: auth_method, dynamically_registered: true)
+
+        assert_not client.valid?, "#{auth_method} #{uri}"
+        assert_includes client.errors[:redirect_uris], SECRET_REDIRECT_ERROR, "#{auth_method} #{uri}"
+      end
+    end
+  end
+
+  test "a dynamically registered client holding a secret may call back over https to any remote host" do
+    Oauth::Client::SECRET_AUTH_METHODS.each do |auth_method|
+      client = Oauth::Client.new(name: "Hosted", token_endpoint_auth_method: auth_method, dynamically_registered: true,
+        redirect_uris: %w[ https://connector.example.com/callback https://203.0.113.7/callback https://[2001:db8::1]/callback ])
+
+      assert client.valid?, auth_method
+    end
+  end
+
+  test "public and operator-provisioned clients keep their loopback and app-scheme callbacks" do
+    uris = %w[ http://127.0.0.1:8888/callback cursor://anysphere.cursor-mcp/oauth/callback ]
+
+    assert Oauth::Client.new(name: "Public", redirect_uris: uris, dynamically_registered: true).valid?
+    assert Oauth::Client.new(name: "Provisioned", redirect_uris: %w[ http://127.0.0.1:8888/callback ], token_endpoint_auth_method: "client_secret_post").valid?
+  end
+
+  test "a client holding a secret stored before the rule keeps its callbacks, but can't add or turn confidential onto a device one" do
+    client = Oauth::Client.create!(name: "Hosted", redirect_uris: %w[ https://connector.example.com/callback ], token_endpoint_auth_method: "client_secret_post", dynamically_registered: true)
+    client.update_column :redirect_uris, %w[ http://127.0.0.1:8888/callback ]
+
+    assert client.reload.update(name: "Renamed")
+    assert_not client.update(redirect_uris: %w[ http://127.0.0.1:8888/callback https://connector.example.com/callback ])
+    assert_includes client.errors[:redirect_uris], SECRET_REDIRECT_ERROR
+
+    public_client = Oauth::Client.create!(name: "Public", redirect_uris: %w[ http://127.0.0.1:8888/callback ], dynamically_registered: true)
+    assert_not public_client.update(token_endpoint_auth_method: "client_secret_basic")
+    assert_includes public_client.errors[:redirect_uris], SECRET_REDIRECT_ERROR
+  end
+
   test "public clients get no client secret" do
     client = Oauth::Client.create!(name: "Public", redirect_uris: %w[ http://127.0.0.1:8888/callback ])
     assert_not client.confidential?
