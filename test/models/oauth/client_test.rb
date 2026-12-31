@@ -311,7 +311,7 @@ class Oauth::ClientTest < ActiveSupport::TestCase
   SECRET_REDIRECT_ERROR = "must all be https to a remote host for a dynamically registered client holding a secret"
 
   test "a dynamically registered client holding a secret calls back only over https to a remote host" do
-    OauthDcrSecretRedirectsTest::DEVICE_REDIRECTS.each do |uri|
+    OauthDeviceRedirectsTestHelper::DEVICE_REDIRECTS.each do |uri|
       Oauth::Client::SECRET_AUTH_METHODS.each do |auth_method|
         client = Oauth::Client.new(name: "Hosted", redirect_uris: [ uri ], token_endpoint_auth_method: auth_method, dynamically_registered: true)
 
