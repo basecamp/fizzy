@@ -13,7 +13,7 @@ Rails.application.configure do
 
   # Content Security Policy
   config.x.content_security_policy.report_only = false
-  config.x.content_security_policy.report_uri = "https://o33603.ingest.us.sentry.io/api/4510481339187200/security/?sentry_key=9f126ba30d5f703451a13a2929bb5a10" # gitleaks:allow (public DSN for CSP reports)
+  config.x.content_security_policy.report_uri = "https://o33603.ingest.us.sentry.io/api/4510481339187200/security/?sentry_key=9f126ba30d5f703451a13a2929bb5a10"
   config.x.content_security_policy.script_src = "https://challenges.cloudflare.com"
   config.x.content_security_policy.frame_src = "https://challenges.cloudflare.com"
   config.x.content_security_policy.connect_src = "https://storage.basecamp.com"

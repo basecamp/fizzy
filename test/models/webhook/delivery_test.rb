@@ -299,7 +299,7 @@ class Webhook::DeliveryTest < ActiveSupport::TestCase
     webhook = Webhook.create!(
       board: boards(:writebook),
       name: "Slack",
-      url: "https://hooks.slack.com/services/T12345678/B12345678/abcdefghijklmnopqrstuvwx" # gitleaks:allow
+      url: "https://hooks.slack.com/services/T12345678/B12345678/abcdefghijklmnopqrstuvwx"
     )
     event = events(:layout_commented)
     delivery = Webhook::Delivery.create!(webhook: webhook, event: event)
@@ -406,7 +406,7 @@ class Webhook::DeliveryTest < ActiveSupport::TestCase
     webhook = Webhook.create!(
       board: boards(:writebook),
       name: "Slack",
-      url: "https://hooks.slack.com/services/T12345678/B12345678/abcdefghijklmnopqrstuvwx" # gitleaks:allow
+      url: "https://hooks.slack.com/services/T12345678/B12345678/abcdefghijklmnopqrstuvwx"
     )
     delivery = Webhook::Delivery.create!(webhook: webhook, event: events(:logo_published))
 
