@@ -5,3 +5,4 @@
 /bin/gitleaks-audit              @basecamp/sip
 /.github/workflows/gitleaks.yml  @basecamp/sip
 /.github/CODEOWNERS              @basecamp/sip
+/test/gitleaks-audit-test        @basecamp/sip

@@ -31,6 +31,9 @@ jobs:
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
           echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
 
+      - name: Test the scanner setup
+        run: test/gitleaks-audit-test
+
       - name: Scan the tree and each new commit
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}

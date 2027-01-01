@@ -5,7 +5,8 @@
 #
 #   bin/gitleaks-audit                  scans the working tree
 #   bin/gitleaks-audit <base>..<head>   also scans each commit in the range, so a secret
-#                                       added in one commit and removed in the next is caught
+#                                       added in one commit and removed in the next is caught,
+#                                       as is one a merge adds while resolving a conflict
 
 if ! which gitleaks > /dev/null 2>&1 ; then
   echo "gitleaks is not installed, please install it first" 1>&2
@@ -28,7 +29,7 @@ if ! gitleaks dir --ignore-gitleaks-allow --redact=50 --report-path tmp/gitleaks
 fi
 
 if [ -n "$1" ] ; then
-  if ! gitleaks git --ignore-gitleaks-allow --redact=50 --log-opts="$1" --report-path tmp/gitleaks-commits-report.json ; then
+  if ! gitleaks git --ignore-gitleaks-allow --redact=50 --log-opts="--diff-merges=remerge $1" --report-path tmp/gitleaks-commits-report.json ; then
     report_findings tmp/gitleaks-commits-report.json
     status=1
   fi
