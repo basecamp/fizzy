@@ -11,5 +11,8 @@
         ]
       }
     ]
+  },
+  "webcredentials": {
+    "apps": ["2WNYUYRS7G.do.fizzy.app.ios"]
   }
 }
