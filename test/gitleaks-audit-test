@@ -4,12 +4,15 @@
 # comments, catches a secret added and then removed within a commit range (in a plain
 # commit and in a merge's conflict resolution), and that the Sentry allowlist entry
 # covers its one line and nothing else. Fake keys are generated per run, never printed.
+# The scratch repository ignores the global and system git config (signing, hooks, defaults).
 #
 #   test/gitleaks-audit-test
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 command -v gitleaks > /dev/null || { echo "error: gitleaks-audit-test needs gitleaks on PATH" >&2; exit 1; }
+
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/gitleaks-audit.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
@@ -25,7 +28,8 @@ expect() { # expect <pass|fail> <description> <audit args...>
   if [ "$got" = "$want" ] ; then ok "$desc" ; else bad "$desc (expected $want, got $got)" ; fi
 }
 
-fake_key() { echo "sk_live_$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 40)" ; }
+random_chars() { LC_ALL=C tr -dc "$1" < /dev/urandom | head -c "$2" ; }
+fake_key() { echo "sk_live_$(random_chars 'A-Za-z0-9' 40)" ; }
 commit() { git -c user.name=test -c user.email=test@example.com commit -q --no-verify "$@" ; }
 
 cd "$WORK" || exit 1
@@ -49,6 +53,8 @@ echo 'value = 1' > app.rb
 git add -A && commit -m "remove it"
 expect pass "the tree alone misses a secret added and removed"
 expect fail "the range catches a secret added and removed" "$base..HEAD"
+expect fail "a range that doesn't resolve fails rather than scanning nothing" "$base..no-such-branch"
+expect fail "a range from a commit missing from the clone fails" "$(printf '%040d' 1)..HEAD"
 
 git checkout -q -b feature "$base"
 echo 'value = 2' > app.rb && commit -qam feature
@@ -70,6 +76,13 @@ expect pass "a clean range with a merge in it passes, so the range scan runs at 
 resolve_merge secret-merge "$(printf 'value = 4\nstripe = "%s"' "$(fake_key)")"
 expect fail "the range catches a secret added while resolving a merge conflict" "$main_tip..HEAD"
 git checkout -q main
+
+echo "queenbee = \"qbk_prod_$(random_chars 'A-Za-z0-9' 49)\"" > app.rb
+expect fail "a Queenbee key is flagged"
+echo "queenbee = \"$(random_chars '0-9a-f' 128)\"" > app.rb
+expect fail "a legacy Queenbee key, 128 lowercase hex, is flagged"
+echo 'value = 1' > app.rb
+expect pass "the tree is clean again"
 
 sentry=saas/config/environments/production.rb
 cp "$sentry" "$WORK/production.rb.orig"
