@@ -54,13 +54,21 @@ git checkout -q -b feature "$base"
 echo 'value = 2' > app.rb && commit -qam feature
 git checkout -q main
 echo 'value = 3' > app.rb && commit -qam main
-merge_base="$(git rev-parse main)"
-git checkout -q feature
-git -c user.name=test -c user.email=test@example.com merge -q main > /dev/null 2>&1
-printf 'value = 4\nstripe = "%s"\n' "$(fake_key)" > app.rb
-git add app.rb && commit --no-edit
-echo 'value = 4' > app.rb && commit -qam scrub
-expect fail "the range catches a secret added while resolving a merge conflict" "$merge_base..HEAD"
+main_tip="$(git rev-parse main)"
+
+resolve_merge() { # resolve_merge <branch> <resolved app.rb>: merge main into feature, then scrub app.rb
+  git checkout -q -b "$1" feature
+  git -c user.name=test -c user.email=test@example.com merge -q main > /dev/null 2>&1
+  printf '%s\n' "$2" > app.rb
+  git add app.rb && commit --no-edit
+  echo 'value = 4' > app.rb && commit --allow-empty -qam scrub
+}
+
+resolve_merge clean-merge 'value = 4'
+expect pass "a clean range with a merge in it passes, so the range scan runs at all" "$main_tip..HEAD"
+
+resolve_merge secret-merge "$(printf 'value = 4\nstripe = "%s"' "$(fake_key)")"
+expect fail "the range catches a secret added while resolving a merge conflict" "$main_tip..HEAD"
 git checkout -q main
 
 sentry=saas/config/environments/production.rb
