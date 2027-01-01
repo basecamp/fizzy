@@ -4,6 +4,7 @@ min_version = "2026.8.10"
 idiomatic_version_file_enable_tools = ["ruby"]
 
 [tools]
+gh = "2.108.0"
 gum = "0.17.0"
 prek = "0.4.11"
 
