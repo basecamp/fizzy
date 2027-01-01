@@ -1,14 +1,46 @@
 #!/usr/bin/env bash
+#
+# Scans for secrets. Inline `gitleaks:allow` comments are not honoured: every exception
+# lives in .gitleaks.toml or .gitleaksignore, where a pull request's reviewers, and the code
+# owners .github/CODEOWNERS names, see it.
+#
+#   bin/gitleaks-audit                  scans the working tree
+#   bin/gitleaks-audit <base>..<head>   also scans each commit in the range, so a secret
+#                                       added in one commit and removed in the next is caught,
+#                                       as is one a merge adds while resolving a conflict
 
 if ! which gitleaks > /dev/null 2>&1 ; then
   echo "gitleaks is not installed, please install it first" 1>&2
   exit 1
 fi
 
-mkdir -p tmp
-if ! gitleaks dir --redact=50 --report-path tmp/gitleaks-report.json ; then
-  echo "gitleaks found potential secrets, please check tmp/gitleaks-report.json" 1>&2
+# gitleaks reads a range it can't resolve as no commits, scans nothing and passes, so a range
+# that's missing from this clone or mistyped has to fail here instead.
+if [ -n "$1" ] && ! git rev-list --quiet --end-of-options "$1" -- > /dev/null 2>&1 ; then
+  echo "can't read the commit range $1 in this repository, so it can't be scanned" 1>&2
   exit 1
 fi
 
-exit 0
+mkdir -p tmp
+status=0
+
+report_findings() {
+  echo "gitleaks found potential secrets, please check $1" 1>&2
+  if which jq > /dev/null 2>&1 ; then
+    jq -r '.[] | "  \(.RuleID) at \(.Fingerprint)"' "$1" 1>&2
+  fi
+}
+
+if ! gitleaks dir --ignore-gitleaks-allow --redact=50 --report-path tmp/gitleaks-report.json ; then
+  report_findings tmp/gitleaks-report.json
+  status=1
+fi
+
+if [ -n "$1" ] ; then
+  if ! gitleaks git --ignore-gitleaks-allow --redact=50 --log-opts="--diff-merges=remerge $1" --report-path tmp/gitleaks-commits-report.json ; then
+    report_findings tmp/gitleaks-commits-report.json
+    status=1
+  fi
+fi
+
+exit $status

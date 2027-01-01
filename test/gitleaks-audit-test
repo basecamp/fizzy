@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Regression test for bin/gitleaks-audit and .gitleaks.toml: in a scratch repository
+# holding copies of both, check that the scanner ignores inline `gitleaks:allow`
+# comments, catches a secret added and then removed within a commit range (in a plain
+# commit and in a merge's conflict resolution), and that the Sentry allowlist entry
+# covers its one line and nothing else. Fake keys are generated per run, never printed.
+# The scratch repository ignores the global and system git config (signing, hooks, defaults).
+#
+#   test/gitleaks-audit-test
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+command -v gitleaks > /dev/null || { echo "error: gitleaks-audit-test needs gitleaks on PATH" >&2; exit 1; }
+
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/gitleaks-audit.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+pass=0 fail=0
+ok()  { pass=$((pass+1)); echo "  ok: $1"; }
+bad() { fail=$((fail+1)); echo "  FAIL: $1"; }
+
+expect() { # expect <pass|fail> <description> <audit args...>
+  local want="$1" desc="$2" got
+  shift 2
+  if bin/gitleaks-audit "$@" > /dev/null 2>&1 ; then got=pass ; else got=fail ; fi
+  if [ "$got" = "$want" ] ; then ok "$desc" ; else bad "$desc (expected $want, got $got)" ; fi
+}
+
+random_chars() { LC_ALL=C tr -dc "$1" < /dev/urandom | head -c "$2" ; }
+fake_key() { echo "sk_live_$(random_chars 'A-Za-z0-9' 40)" ; }
+commit() { git -c user.name=test -c user.email=test@example.com commit -q --no-verify "$@" ; }
+
+cd "$WORK" || exit 1
+git init -q -b main
+mkdir -p bin saas/config/environments
+cp "$ROOT/bin/gitleaks-audit" bin/
+cp "$ROOT/.gitleaks.toml" "$ROOT/.gitleaksignore" .
+cp "$ROOT/saas/config/environments/production.rb" saas/config/environments/
+echo /tmp/ > .gitignore
+echo 'value = 1' > app.rb
+git add -A && commit -m base
+base="$(git rev-parse HEAD)"
+
+expect pass "a clean tree passes, with the Sentry CSP report URI allowed"
+
+echo "stripe = \"$(fake_key)\" # gitleaks:allow" > app.rb
+expect fail "an inline gitleaks:allow comment doesn't silence a finding"
+
+git add -A && commit -m "add a secret"
+echo 'value = 1' > app.rb
+git add -A && commit -m "remove it"
+expect pass "the tree alone misses a secret added and removed"
+expect fail "the range catches a secret added and removed" "$base..HEAD"
+expect fail "a range that doesn't resolve fails rather than scanning nothing" "$base..no-such-branch"
+expect fail "a range from a commit missing from the clone fails" "$(printf '%040d' 1)..HEAD"
+
+git checkout -q -b feature "$base"
+echo 'value = 2' > app.rb && commit -qam feature
+git checkout -q main
+echo 'value = 3' > app.rb && commit -qam main
+main_tip="$(git rev-parse main)"
+
+resolve_merge() { # resolve_merge <branch> <resolved app.rb>: merge main into feature, then scrub app.rb
+  git checkout -q -b "$1" feature
+  git -c user.name=test -c user.email=test@example.com merge -q main > /dev/null 2>&1
+  printf '%s\n' "$2" > app.rb
+  git add app.rb && commit --no-edit
+  echo 'value = 4' > app.rb && commit --allow-empty -qam scrub
+}
+
+resolve_merge clean-merge 'value = 4'
+expect pass "a clean range with a merge in it passes, so the range scan runs at all" "$main_tip..HEAD"
+
+resolve_merge secret-merge "$(printf 'value = 4\nstripe = "%s"' "$(fake_key)")"
+expect fail "the range catches a secret added while resolving a merge conflict" "$main_tip..HEAD"
+git checkout -q main
+
+echo "queenbee = \"qbk_prod_$(random_chars 'A-Za-z0-9' 49)\"" > app.rb
+expect fail "a Queenbee key is flagged"
+echo "queenbee = \"$(random_chars '0-9a-f' 128)\"" > app.rb
+expect fail "a legacy Queenbee key, 128 lowercase hex, is flagged"
+echo 'value = 1' > app.rb
+expect pass "the tree is clean again"
+
+sentry=saas/config/environments/production.rb
+cp "$sentry" "$WORK/production.rb.orig"
+perl -pi -e 's/o33603\.ingest/o1.ingest/' "$sentry"
+expect fail "the Sentry allowlist doesn't cover another host"
+cp "$WORK/production.rb.orig" "$sentry"
+echo "  config.x.stripe_key = \"$(fake_key)\"" >> "$sentry"
+expect fail "the Sentry allowlist doesn't cover another line in its file"
+cp "$WORK/production.rb.orig" "$sentry"
+
+echo "$pass passed, $fail failed"
+[ "$fail" -eq 0 ]

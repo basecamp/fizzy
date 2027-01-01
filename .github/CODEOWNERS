@@ -1,0 +1,8 @@
+# What the secret scanner ignores, and how it runs, needs a second person's review.
+# This takes effect once main's ruleset requires review from code owners.
+/.gitleaks.toml                  @basecamp/sip
+/.gitleaksignore                 @basecamp/sip
+/bin/gitleaks-audit              @basecamp/sip
+/.github/workflows/gitleaks.yml  @basecamp/sip
+/.github/CODEOWNERS              @basecamp/sip
+/test/gitleaks-audit-test        @basecamp/sip

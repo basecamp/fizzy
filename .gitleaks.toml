@@ -1,14 +1,25 @@
 [extend]
 useDefault = true
 
-[allowlist]
+# Exceptions live here or in .gitleaksignore, never inline: bin/gitleaks-audit runs with
+# --ignore-gitleaks-allow, so every exception is a change to one of these two files, in plain
+# sight of whoever reviews the pull request, and .github/CODEOWNERS asks for SIP's review of both.
+
+[[allowlists]]
+description = "Logs, scratch files, agent worktrees, encrypted credentials, docs and tests"
 paths = [
-  '''log''',
-  '''tmp''',
+  '''^log/''',
+  '''^tmp/''',
+  '''^\.claude/''',
   '''.*\.yml\.enc''',
   '''docs/''',
   '''test/''',
 ]
+
+[[allowlists]]
+description = "Sentry CSP report URI: a DSN's sentry_key is public by design, since browsers send reports to it"
+regexTarget = "line"
+regexes = ['''^\s*config\.x\.content_security_policy\.report_uri = "https://o33603\.ingest\.us\.sentry\.io/api/4510481339187200/security/\?sentry_key=[0-9a-f]{32}"$''']
 
 [[rules]]
 id = "basecamp-integration-url"
@@ -17,3 +28,16 @@ regex = '''https://[^\s]*?([0-9a-fA-F]{16,})'''
 [rules.allowlist]
 regexTarget = "match"
 regexes = ['''github\.com''']
+
+[[rules]]
+id = "queenbee-api-key"
+description = "Queenbee API key"
+regex = '''\bqbk_(?:prod|staging)_[0-9A-Za-z]{49}\b'''
+keywords = ["qbk_"]
+
+# Queenbee keys issued before the qbk_ format are bare 128-character lowercase hex, which no
+# default rule detects. Remove this rule once every product's key is rotated to the qbk_ format.
+[[rules]]
+id = "queenbee-legacy-api-key"
+description = "Queenbee API key in the legacy format: 128 lowercase hex characters"
+regex = '''\b[0-9a-f]{128}\b'''
