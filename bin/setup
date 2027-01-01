@@ -216,6 +216,10 @@ install_pacman_packages() {
 }
 # shipyard-block-end: pacman-packages
 
+sudo_can_prompt() {
+  sudo -n true 2> /dev/null || { : < /dev/tty; } 2> /dev/null
+}
+
 # Native packages before tools: Bundler builds native extensions against them.
 if [ "$manager" = "brew" ]; then
   step "Installing system packages" brew bundle --file="$app_root/Brewfile"
@@ -224,9 +228,21 @@ else
   # forced `pacman -Sy` before a targeted -S, Arch's unsupported partial upgrade.
   # Install against the existing synchronized database instead.
   if [ "$manager" = pacman ]; then
-    step "Installing system packages" install_pacman_packages
+    install_system_packages=(install_pacman_packages)
   else
-    step "Installing system packages" mise bootstrap packages apply --manager "$manager" --yes --update
+    install_system_packages=(mise bootstrap packages apply --manager "$manager" --yes --update)
+  fi
+
+  if sudo_can_prompt; then
+    step "Installing system packages" "${install_system_packages[@]}"
+  else
+    system_packages_log="$(mktemp)"
+    trap 'rm -f "$system_packages_log"' EXIT
+
+    if ! MISE_SYSTEM_PACKAGES_SUDO=false step "Installing system packages" "${install_system_packages[@]}" 2>&1 | tee "$system_packages_log"; then
+      system_packages_sudo="$(sed -n 's/^ *\(sudo .*\)/\1/p' "$system_packages_log")"
+      [ -n "$system_packages_sudo" ] || exit 1
+    fi
   fi
 fi
 
@@ -234,21 +250,6 @@ step "Installing Ruby and tools" mise install --yes
 eval "$(mise hook-env -s bash)"
 
 step "Installing Git pre-commit hooks" git config core.hooksPath .githooks
-
-# Install gh if needed
-if ! command -v gh &>/dev/null; then
-  echo
-  echo "▸ Installing GitHub CLI"
-  if command -v pacman &>/dev/null; then
-    sudo pacman -S --noconfirm github-cli
-  elif command -v brew &>/dev/null; then
-    brew install gh
-  else
-    echo "Please install GitHub CLI: https://github.com/cli/cli#installation"
-    exit 1
-  fi
-  echo
-fi
 
 echo
 gum style --foreground 153 "   ˚ ∘             ∘ ˚   "
@@ -277,5 +278,11 @@ else
 fi
 
 step "Cleaning up logs and tempfiles" rails log:clear tmp:clear
+
+if [ -n "$system_packages_sudo" ]; then
+  gum style --foreground 196 --bold "✗ System packages are missing. Install them from a terminal, then run bin/setup again:"
+  echo "$system_packages_sudo"
+  exit 1
+fi
 
 gum style --foreground 46 "✓ Done (${SECONDS} sec)"
