@@ -2,7 +2,8 @@
 useDefault = true
 
 # Exceptions live here or in .gitleaksignore, never inline: bin/gitleaks-audit runs with
-# --ignore-gitleaks-allow, and .github/CODEOWNERS asks for a code owner's review of both files.
+# --ignore-gitleaks-allow, so every exception is a change to one of these two files, in plain
+# sight of whoever reviews the pull request.
 
 [[allowlists]]
 description = "Logs, scratch files, encrypted credentials, docs and tests"

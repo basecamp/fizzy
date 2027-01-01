@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Scans for secrets. Inline `gitleaks:allow` comments are not honoured: every exception
-# lives in .gitleaks.toml or .gitleaksignore, which need a code owner's review.
+# lives in .gitleaks.toml or .gitleaksignore, where a pull request's reviewers see it.
 #
 #   bin/gitleaks-audit                  scans the working tree
 #   bin/gitleaks-audit <base>..<head>   also scans each commit in the range, so a secret
