@@ -35,6 +35,6 @@ module AvatarsHelper
   end
 
   def avatar_image_tag(user, **options)
-    image_tag user_avatar_path(user, script_name: user.account.slug), aria: { hidden: "true" }, size: 48, title: user.name, **options
+    image_tag user_avatar_path(user, script_name: user.account.slug, v: user.avatar_version), aria: { hidden: "true" }, size: 48, title: user.name, **options
   end
 end

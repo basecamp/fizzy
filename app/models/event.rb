@@ -13,9 +13,9 @@ class Event < ApplicationRecord
   scope :for_creators, ->(ids) { where(creator_id: ids) if ids.present? }
   scope :for_boards, ->(ids) { where(board_id: ids) if ids.present? }
   scope :preloaded, -> {
-    includes(:creator, :board, {
+    includes({ creator: :avatar_attachment }, :board, {
       eventable: [
-        :creator, :goldness, :closure, :image_attachment,
+        { creator: :avatar_attachment }, :goldness, :closure, :image_attachment,
         { rich_text_body: :embeds_attachments },
         { rich_text_description: :embeds_attachments },
         { card: [ :goldness, :closure, :image_attachment ] }

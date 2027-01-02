@@ -12,9 +12,10 @@ class Notification < ApplicationRecord
   scope :ordered, -> { order(read_at: :desc, updated_at: :desc) }
   scope :preloaded, -> {
     preload(
-      :creator, :account,
+      :account,
+      creator: :avatar_attachment,
       card: [ :board, :column, :closure, :not_now ],
-      source: [ :board, :creator, { eventable: [ :closure, :board, :assignments ] } ]
+      source: [ :board, { creator: :avatar_attachment }, { eventable: [ :closure, :board, :assignments ] } ]
     )
   }
 
